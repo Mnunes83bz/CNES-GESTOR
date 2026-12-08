@@ -1,0 +1,5 @@
+node_modules/
+# Extratos do CNES têm nomes e CNS de profissionais: nunca versionar.
+*.csv
+*.xlsx
+dados/

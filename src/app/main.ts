@@ -1,0 +1,279 @@
+// Tela. Toda conta pesada fica no worker; aqui só se desenha o que ele devolve.
+import type { EquipeLinha, FiltroEquipes, Painel } from '../core/agregar';
+import { filtrarEquipes } from '../core/agregar';
+import { competenciaExibicao } from '../core/normalizar';
+
+declare const CODIGO_WORKER: string;
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const fmt = (n: number) => n.toLocaleString('pt-BR');
+const pct = (a: number, b: number) => (b ? ((a / b) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '—');
+
+const worker = new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER], { type: 'text/javascript' })));
+
+interface Pronto {
+  arquivos: { nome: string; linhas: number; duplicadas: number }[];
+  total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
+  competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
+  tempos: { leitura: number; classificacao: number; total: number };
+}
+
+type Pagina = 'importar' | 'dashboard' | 'equipes';
+const estado = {
+  pagina: 'importar' as Pagina,
+  pronto: null as Pronto | null,
+  escopo: 'rede',
+  comp: '',
+  painel: null as Painel | null,
+  pedido: 0,
+  buscaEquipe: '',
+  etapa: '',
+  equipes: null as EquipeLinha[] | null,
+  pedidoEq: 0,
+  filtro: {} as FiltroEquipes,
+  paginaEq: 0,
+};
+
+// ---------- navegação ----------
+function abrir(p: Pagina) {
+  estado.pagina = p;
+  document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) => {
+    if (b.dataset.pagina === p) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  $('pagImportar').classList.toggle('oculto', p !== 'importar');
+  $('pagDashboard').classList.toggle('oculto', p !== 'dashboard');
+  $('pagEquipes').classList.toggle('oculto', p !== 'equipes');
+  $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) => b.addEventListener('click', () => abrir(b.dataset.pagina as Pagina)));
+
+// ---------- importar ----------
+const ETAPAS = [['leitura', 'Leitura do arquivo'], ['deduplicação', 'Deduplicação'], ['classificação', 'Classificação'], ['indicadores', 'Indicadores']];
+
+function enviar(lista: FileList | File[]) {
+  const arquivos = [...lista];
+  const invalidos = arquivos.filter((a) => !/\.csv$/i.test(a.name));
+  if (invalidos.length) {
+    mostrarErro(`Por enquanto esta versão lê apenas CSV. No Elasticnes, escolha Exportar → CSV. (${invalidos.map((a) => a.name).join(', ')})`);
+    return;
+  }
+  if (!arquivos.length) return;
+  $('erroImportar').classList.add('oculto');
+  estado.pronto = null; estado.painel = null;
+  $('cartaoProgresso').classList.remove('oculto');
+  $('textoProgresso').textContent = `${arquivos.length} arquivo(s), ${(arquivos.reduce((s, a) => s + a.size, 0) / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
+  desenharEtapas('leitura', 0);
+  worker.postMessage({ tipo: 'arquivos', arquivos });
+}
+function desenharEtapas(etapa: string, fracao: number) {
+  const i = ETAPAS.findIndex(([k]) => k === etapa);
+  const total = ((i + Math.min(1, fracao)) / ETAPAS.length) * 100;
+  ($('barraProgresso').firstElementChild as HTMLElement).style.width = total.toFixed(0) + '%';
+  $('barraProgresso').setAttribute('aria-valuenow', total.toFixed(0));
+  $('etapas').innerHTML = ETAPAS.map(([k, rot], j) => `<li class="${j < i || (j === i && fracao >= 1) ? 'feito' : j === i ? 'agora' : ''}">${j < i || (j === i && fracao >= 1) ? '✓' : j === i ? '●' : '○'} ${rot}</li>`).join('');
+}
+function mostrarErro(msg: string) { $('erroImportar').textContent = msg; $('erroImportar').classList.remove('oculto'); }
+
+const zona = $('zonaSoltar');
+zona.addEventListener('dragover', (e) => { e.preventDefault(); zona.classList.add('sobre'); });
+zona.addEventListener('dragleave', () => zona.classList.remove('sobre'));
+zona.addEventListener('drop', (e) => { e.preventDefault(); zona.classList.remove('sobre'); if (e.dataTransfer?.files.length) enviar(e.dataTransfer.files); });
+$('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
+$<HTMLInputElement>('entradaArquivo').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files); i.value = ''; });
+
+function desenharImportado(p: Pronto) {
+  desenharEtapas('indicadores', 1);
+  $('textoProgresso').textContent = `Concluído em ${(p.tempos.total / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`;
+  $('notaProgresso').textContent = `Leitura ${(p.tempos.leitura / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s · classificação ${(p.tempos.classificacao / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
+  $('cartaoBases').classList.remove('oculto');
+  $('listaBases').innerHTML = p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
+    ? `<div class="base aviso"><div><b>${esc(a.nome)}</b><small>Mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
+    : `<div class="base"><div><b>${esc(a.nome)}</b><small>${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}</small></div></div>`).join('')
+    + `<p class="sub">Base atual: <b>${fmt(p.total)}</b> registros · ${fmt(p.municipios)} municípios · competência ${p.competencias.map(competenciaExibicao).join(', ') || 'não identificada'}.</p>`;
+  $('listaColunas').innerHTML = p.colunas.map((c) => `<li><span>${esc(c.rotulo)}</span><b class="${c.ok ? 'ok' : 'falta'}">${c.ok ? 'OK' : 'Ausente'}</b></li>`).join('')
+    + `<li><span>CBO com código reconhecido</span><b class="${p.cboReconhecido > 0.99 ? 'ok' : 'falta'}">${pct(p.cboReconhecido, 1)}</b></li>`;
+  const faltaSus = p.colunas.find((c) => c.rotulo === 'Atende SUS' && !c.ok);
+  $('notaColunas').textContent = faltaSus ? 'Sem a coluna “Atende SUS”, a rede é definida só por município, natureza e gestão.' : 'Todas as colunas usadas para definir a rede estão presentes.';
+  $('cartaoColunas').classList.remove('oculto');
+  $('btnIrDashboard').classList.remove('oculto');
+  // controles do painel
+  $<HTMLSelectElement>('selComp').innerHTML = p.competencias.map((c) => `<option value="${esc(c)}">${esc(competenciaExibicao(c))}</option>`).join('') || '<option value="">—</option>';
+  estado.comp = p.competencias[0] ?? '';
+  pedirPainel();
+  pedirEquipes();
+}
+$('btnIrDashboard').addEventListener('click', () => abrir('dashboard'));
+
+// ---------- dashboard ----------
+const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
+$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); });
+$<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); });
+let timerBusca = 0;
+$<HTMLInputElement>('buscaEquipe').addEventListener('input', (e) => {
+  clearTimeout(timerBusca);
+  timerBusca = window.setTimeout(() => { estado.buscaEquipe = (e.target as HTMLInputElement).value; desenharIncompletas(); }, 150);
+});
+
+function pedirPainel() {
+  if (!estado.pronto) return;
+  estado.pedido++;
+  $('dashCarregando').classList.remove('oculto');
+  worker.postMessage({ tipo: 'painel', id: estado.pedido, escopo: estado.escopo, comp: estado.comp });
+}
+
+function desenharPainel(p: Painel, ms: number) {
+  $('dashCarregando').classList.add('oculto');
+  $('dashVazio').classList.add('oculto');
+  $('dashConteudo').classList.remove('oculto');
+  $('dashSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  $('contadorEquipes').textContent = fmt(p.equipesPendentes);
+  $('contadorEquipes').classList.toggle('oculto', !p.equipesPendentes);
+
+  const tipos = [p.equipesPendentes, p.vinculosPendentes, p.excessoCarga].filter(Boolean).length;
+  $('alerta').classList.toggle('oculto', !tipos);
+  $('alertaTexto').innerHTML = `<b>${tipos} tipo${tipos > 1 ? 's' : ''} de pendência</b> ${tipos > 1 ? 'afetam' : 'afeta'} os números desta competência. Resolva antes de exportar relatórios oficiais.`;
+
+  $('kpis').innerHTML = [
+    ['Profissionais (CNS)', fmt(p.profissionais), `${fmt(p.registros)} vínculos`, ''],
+    ['Unidades', fmt(p.unidades), estado.escopo !== 'rede' ? `${fmt(p.municipios)} municípios` : p.cnesForaTabela ? `${fmt(p.cnesForaTabela)} fora da Regional_TAB` : 'todas na Regional_TAB', ''],
+    ['Equipes da APS (por INE)', fmt(p.equipesAvaliadas), `${fmt(p.equipesClassificadas)} classificadas · ${pct(p.equipesClassificadas, p.equipesAvaliadas)}`, ''],
+    ['Equipes à classificar', fmt(p.equipesPendentes), `${pct(p.equipesPendentes, p.equipesAvaliadas)} das equipes da APS`, 'destaque'],
+    ['Vínculos à classificar', fmt(p.vinculosPendentes), `${pct(p.vinculosPendentes, p.registros)} dos registros`, ''],
+  ].map(([t, v, s, c]) => `<div class="kpi ${c}"><span>${t}</span><b>${v}</b><small>${esc(s)}</small></div>`).join('');
+
+  const max = Math.max(1, ...p.porSituacao.map((x) => x[1]));
+  $('barras').innerHTML = p.porSituacao.slice(0, 12).map(([k, v]) => `<div class="barra ${k === 'À CLASSIFICAR' ? 'pend' : ''}"><span>${esc(k)}</span><div class="trilho"><div class="preench" style="width:${((v / max) * 100).toFixed(1)}%"></div></div><b>${fmt(v)}</b></div>`).join('') || '<p class="sub">Nenhuma equipe neste recorte.</p>';
+
+  const motivos = p.motivosIncompletas.slice(0, 2).map(([m, n]) => `${fmt(n)} ${m.toLowerCase()}`).join(' · ');
+  const itens: string[] = [];
+  if (p.equipesPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.equipesPendentes)} equipes incompletas</b><small>${esc(motivos)}</small></div><button type="button" class="link" data-ir-equipes>Ver equipes</button></div>`);
+  if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} códigos de vínculo diferentes</small></div><span class="sub">Configurações (em breve)</span></div>`);
+  if (p.excessoCarga) itens.push(`<div class="pendencia"><div><b>${fmt(p.excessoCarga)} possíveis excessos de carga</b><small>acima de 60h em equipes da APS</small></div><span class="sub">Profissionais (em breve)</span></div>`);
+  $('pendencias').innerHTML = itens.join('') || '<p class="ok">Nenhuma pendência neste recorte.</p>';
+
+  estado.painel = p;
+  desenharIncompletas();
+  const t = estado.pronto!.tempos;
+  $('rodapeDash').textContent = `Base de ${fmt(estado.pronto!.total)} linhas processada em ${(t.total / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s · este painel em ${fmt(ms)} ms · configuração v${estado.pronto!.config.versao} · Fonte: CNES (Elasticnes)`;
+}
+
+function desenharIncompletas() {
+  const p = estado.painel; if (!p) return;
+  const q = estado.buscaEquipe.trim().toLowerCase();
+  const lista = q ? p.incompletas.filter((e) => [e.unidade, e.equipe, e.ine, e.municipio, e.sigla].join(' ').toLowerCase().includes(q)) : p.incompletas;
+  const mostra = lista.slice(0, 300);
+  $('tabelaIncompletas').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Equipe</th><th>INE</th><th>Tipo</th><th>Membros</th><th>O que falta</th></tr></thead><tbody>`
+    + mostra.map((e) => `<tr><td>${esc(e.municipio)}</td><td>${esc(e.unidade)}</td><td>${esc(e.equipe)}</td><td class="num">${esc(e.ine)}</td><td>${esc(e.sigla)}</td><td class="num">${e.membros}</td><td>${esc(e.motivo)}</td></tr>`).join('')
+    + `</tbody>`;
+  $('notaIncompletas').textContent = lista.length > mostra.length ? `Mostrando ${fmt(mostra.length)} de ${fmt(lista.length)}. Use a busca para encontrar uma equipe.` : `${fmt(lista.length)} equipe(s).`;
+}
+
+$('pendencias').addEventListener('click', (e) => {
+  if (!(e.target as HTMLElement).closest('[data-ir-equipes]')) return;
+  estado.filtro = { situacao: 'À CLASSIFICAR' }; estado.paginaEq = 0;
+  abrir('equipes'); desenharEquipes();
+});
+
+// ---------- equipes ----------
+const POR_PAGINA = 100;
+const NOMES_SIT: Record<string, string> = { 'À CLASSIFICAR': 'À classificar', CLASSIFICADA: 'Classificadas', 'NÃO AVALIADA (fora da APS)': 'Fora da APS' };
+
+function pedirEquipes() {
+  if (!estado.pronto) return;
+  estado.pedidoEq++;
+  worker.postMessage({ tipo: 'equipes', id: estado.pedidoEq, escopo: estado.escopo, comp: estado.comp });
+}
+
+function opcoes(id: string, valores: string[], todos: string, atual?: string, rotulo: (v: string) => string = (v) => v) {
+  const sel = $<HTMLSelectElement>(id);
+  sel.innerHTML = `<option value="">${todos}</option>` + valores.map((v) => `<option value="${esc(v)}">${esc(rotulo(v))}</option>`).join('');
+  sel.value = atual && valores.includes(atual) ? atual : '';
+  return sel.value || undefined;
+}
+
+function desenharEquipes() {
+  const es = estado.equipes; if (!es) return;
+  $('eqVazio').classList.add('oculto'); $('eqConteudo').classList.remove('oculto');
+  ($('btnExportarEquipes') as HTMLButtonElement).disabled = false;
+  $('eqSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  const f = estado.filtro;
+  const uniq = (k: keyof EquipeLinha) => [...new Set(es.map((e) => String(e[k])))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  f.tipoUnidade = opcoes('fTipoUnidade', uniq('tipoUnidade'), 'Todos', f.tipoUnidade);
+  f.sigla = opcoes('fSigla', uniq('sigla'), 'Todos', f.sigla);
+  f.situacao = opcoes('fSituacao', ['CLASSIFICADA', 'À CLASSIFICAR', 'NÃO AVALIADA (fora da APS)', ...uniq('situacao').filter((v) => !['À CLASSIFICAR', 'NÃO AVALIADA (fora da APS)'].includes(v))], 'Todas', f.situacao, (v) => NOMES_SIT[v] ?? v);
+  $<HTMLInputElement>('fBusca').value = f.busca ?? '';
+
+  const semSit = filtrarEquipes(es, { ...f, situacao: undefined });
+  const n = (sit: string) => filtrarEquipes(semSit, { situacao: sit }).length;
+  const chips: [string, string, number][] = [['', 'Todas', semSit.length], ['CLASSIFICADA', 'Classificadas', n('CLASSIFICADA')], ['À CLASSIFICAR', 'À classificar', n('À CLASSIFICAR')], ['NÃO AVALIADA (fora da APS)', 'Fora da APS', n('NÃO AVALIADA (fora da APS)')]];
+  $('eqResumo').innerHTML = chips.filter(([v, , q]) => !v || q).map(([v, r, q]) => `<button type="button" class="chip" data-situacao="${esc(v)}" aria-pressed="${(f.situacao ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
+
+  const lista = filtrarEquipes(es, f);
+  const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
+  estado.paginaEq = Math.min(estado.paginaEq, paginas - 1);
+  const pagina = lista.slice(estado.paginaEq * POR_PAGINA, (estado.paginaEq + 1) * POR_PAGINA);
+  const selo = (s: string) => `<span class="selo ${s === 'À CLASSIFICAR' ? 'pend' : s.startsWith('NÃO AVALIADA') ? 'fora' : ''}">${esc(NOMES_SIT[s] ?? s)}</span>`;
+  $('tabelaEquipes').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Equipe</th><th>INE</th><th>Tipo</th><th>Situação</th><th>Membros</th><th>CH total</th><th>Composição</th></tr></thead><tbody>`
+    + pagina.map((e) => `<tr><td>${esc(e.municipio)}</td><td>${esc(e.unidade)}</td><td><button type="button" class="link" data-equipe="${esc(e.chave)}">${esc(e.equipe)}</button></td><td class="num">${esc(e.ine)}</td><td>${esc(e.sigla)}</td><td>${selo(e.situacao)}</td><td class="num">${e.membros}</td><td class="num">${fmt(e.ch)}h</td><td style="min-width:260px">${esc(e.composicao)}</td></tr>`).join('')
+    + (pagina.length ? '' : '<tr><td colspan="9" class="sub">Nenhuma equipe com esses filtros.</td></tr>') + '</tbody>';
+  $('eqContagem').textContent = lista.length ? `${fmt(estado.paginaEq * POR_PAGINA + 1)}–${fmt(estado.paginaEq * POR_PAGINA + pagina.length)} de ${fmt(lista.length)} equipes` : '0 equipes';
+  ($('pgAnterior') as HTMLButtonElement).disabled = estado.paginaEq === 0;
+  ($('pgProxima') as HTMLButtonElement).disabled = estado.paginaEq >= paginas - 1;
+}
+
+const mudarFiltro = (k: keyof FiltroEquipes, v: string) => { estado.filtro[k] = v || undefined; estado.paginaEq = 0; desenharEquipes(); };
+$('fTipoUnidade').addEventListener('change', (e) => mudarFiltro('tipoUnidade', (e.target as HTMLSelectElement).value));
+$('fSigla').addEventListener('change', (e) => mudarFiltro('sigla', (e.target as HTMLSelectElement).value));
+$('fSituacao').addEventListener('change', (e) => mudarFiltro('situacao', (e.target as HTMLSelectElement).value));
+let timerF = 0;
+$('fBusca').addEventListener('input', (e) => { clearTimeout(timerF); const v = (e.target as HTMLInputElement).value; timerF = window.setTimeout(() => mudarFiltro('busca', v), 150); });
+$('btnLimparFiltros').addEventListener('click', () => { estado.filtro = {}; estado.paginaEq = 0; desenharEquipes(); });
+$('eqResumo').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-situacao]'); if (b) mudarFiltro('situacao', b.dataset.situacao ?? ''); });
+$('pgAnterior').addEventListener('click', () => { estado.paginaEq--; desenharEquipes(); });
+$('pgProxima').addEventListener('click', () => { estado.paginaEq++; desenharEquipes(); });
+
+const dlg = $<HTMLDialogElement>('dlgEquipe');
+$('dlgFechar').addEventListener('click', () => dlg.close());
+$('tabelaEquipes').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-equipe]'); if (!b) return;
+  const eq = estado.equipes?.find((x) => x.chave === b.dataset.equipe); if (!eq) return;
+  $('dlgTitulo').textContent = eq.equipe;
+  $('dlgSub').textContent = `${eq.unidade} · ${eq.municipio} · INE ${eq.ine} · ${eq.sigla} · ${NOMES_SIT[eq.situacao] ?? eq.situacao} · ${eq.membros} profissionais, ${fmt(eq.ch)}h`;
+  $('dlgMotivo').textContent = eq.motivo ? 'O que falta: ' + eq.motivo : '';
+  $('dlgMotivo').classList.toggle('oculto', !eq.motivo);
+  $('dlgTabela').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>';
+  dlg.showModal();
+  worker.postMessage({ tipo: 'equipe', chave: eq.chave });
+});
+function desenharMembros(ms: { prof: string; cns: string; cat: string; cbo: string; vinRaw: string; vin: string; ch: number }[]) {
+  $('dlgTabela').innerHTML = `<thead><tr><th>Profissional</th><th>CNS</th><th>Categoria</th><th>CBO</th><th>Vínculo</th><th>Carga</th></tr></thead><tbody>`
+    + ms.map((m) => `<tr><td>${esc(m.prof)}</td><td class="num">${esc(m.cns)}</td><td>${esc(m.cat)}</td><td>${esc(m.cbo)}</td><td title="${esc(m.vinRaw)}">${esc(m.vin)}</td><td class="num">${fmt(m.ch)}h</td></tr>`).join('') + '</tbody>';
+}
+
+$('btnExportarEquipes').addEventListener('click', () => {
+  const b = $<HTMLButtonElement>('btnExportarEquipes'); b.disabled = true; b.textContent = 'Gerando…';
+  worker.postMessage({ tipo: 'exportarEquipes', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtro });
+});
+function baixar(nome: string, bytes: Uint8Array) {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const b = $<HTMLButtonElement>('btnExportarEquipes'); b.disabled = false; b.textContent = 'Exportar XLSX';
+}
+
+// ---------- mensagens do worker ----------
+worker.onmessage = (e: MessageEvent) => {
+  const m = e.data;
+  if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
+  else if (m.tipo === 'pronto') { estado.pronto = m as Pronto; desenharImportado(m as Pronto); }
+  else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
+  else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
+  else if (m.tipo === 'equipe') desenharMembros(m.membros);
+  else if (m.tipo === 'arquivo') baixar(m.nome, m.bytes);
+  else if (m.tipo === 'erro') { mostrarErro('Não foi possível processar: ' + m.mensagem); $('dashCarregando').classList.add('oculto'); }
+};
+worker.onerror = (e) => mostrarErro('Erro no processamento: ' + e.message);
+
+abrir('importar');

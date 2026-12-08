@@ -1,0 +1,26 @@
+{
+  "name": "cnes-gestor",
+  "version": "2.0.0-previa",
+  "description": "Ferramenta da GTIR/FMS Niterói para analisar extratos do CNES: classificação de equipes, unidades, vínculos e profissionais, em um único HTML que roda offline.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "processar": "tsx scripts/rodar.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/papaparse": "^5.5.2",
+    "csv-parse": "^7.0.3",
+    "esbuild": "^0.28.2",
+    "papaparse": "^5.7.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "private": true,
+  "type": "module"
+}
