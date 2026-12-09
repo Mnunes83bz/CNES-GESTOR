@@ -1,6 +1,6 @@
 // Tela. Toda conta pesada fica no worker; aqui só se desenha o que ele devolve.
-import type { EquipeLinha, FiltroEquipes, Painel } from '../core/agregar';
-import { filtrarEquipes } from '../core/agregar';
+import type { EquipeLinha, FiltroEquipes, FiltroProfissionais, Painel, ProfissionalLinha } from '../core/agregar';
+import { filtrarEquipes, filtrarProfissionais } from '../core/agregar';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -19,7 +19,7 @@ interface Pronto {
   tempos: { leitura: number; classificacao: number; total: number };
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -33,6 +33,10 @@ const estado = {
   pedidoEq: 0,
   filtro: {} as FiltroEquipes,
   paginaEq: 0,
+  profs: null as ProfissionalLinha[] | null,
+  pedidoPr: 0,
+  filtroPr: {} as FiltroProfissionais,
+  paginaPr: 0,
 };
 
 // ---------- navegação ----------
@@ -44,6 +48,7 @@ function abrir(p: Pagina) {
   $('pagImportar').classList.toggle('oculto', p !== 'importar');
   $('pagDashboard').classList.toggle('oculto', p !== 'dashboard');
   $('pagEquipes').classList.toggle('oculto', p !== 'equipes');
+  $('pagProfissionais').classList.toggle('oculto', p !== 'profissionais');
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
   window.scrollTo({ top: 0 });
 }
@@ -103,13 +108,14 @@ function desenharImportado(p: Pronto) {
   estado.comp = p.competencias[0] ?? '';
   pedirPainel();
   pedirEquipes();
+  pedirProfs();
 }
 $('btnIrDashboard').addEventListener('click', () => abrir('dashboard'));
 
 // ---------- dashboard ----------
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
-$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); });
-$<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); });
+$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); pedirProfs(); });
+$<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); pedirProfs(); });
 let timerBusca = 0;
 $<HTMLInputElement>('buscaEquipe').addEventListener('input', (e) => {
   clearTimeout(timerBusca);
@@ -150,7 +156,7 @@ function desenharPainel(p: Painel, ms: number) {
   const itens: string[] = [];
   if (p.equipesPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.equipesPendentes)} equipes incompletas</b><small>${esc(motivos)}</small></div><button type="button" class="link" data-ir-equipes>Ver equipes</button></div>`);
   if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} códigos de vínculo diferentes</small></div><span class="sub">Configurações (em breve)</span></div>`);
-  if (p.excessoCarga) itens.push(`<div class="pendencia"><div><b>${fmt(p.excessoCarga)} possíveis excessos de carga</b><small>acima de 60h em equipes da APS</small></div><span class="sub">Profissionais (em breve)</span></div>`);
+  if (p.excessoCarga) itens.push(`<div class="pendencia"><div><b>${fmt(p.excessoCarga)} possíveis excessos de carga</b><small>acima de 60h em equipes da APS</small></div><button type="button" class="link" data-ir-prof>Conferir</button></div>`);
   $('pendencias').innerHTML = itens.join('') || '<p class="ok">Nenhuma pendência neste recorte.</p>';
 
   estado.painel = p;
@@ -171,6 +177,7 @@ function desenharIncompletas() {
 }
 
 $('pendencias').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('[data-ir-prof]')) { estado.filtroPr = { alerta: 'excesso' }; estado.paginaPr = 0; abrir('profissionais'); desenharProfs(); return; }
   if (!(e.target as HTMLElement).closest('[data-ir-equipes]')) return;
   estado.filtro = { situacao: 'À CLASSIFICAR' }; estado.paginaEq = 0;
   abrir('equipes'); desenharEquipes();
@@ -260,8 +267,83 @@ function baixar(nome: string, bytes: Uint8Array) {
   const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  const b = $<HTMLButtonElement>('btnExportarEquipes'); b.disabled = false; b.textContent = 'Exportar XLSX';
+  for (const id of ['btnExportarEquipes', 'btnExportarProf']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
 }
+
+// ---------- profissionais ----------
+function pedirProfs() {
+  if (!estado.pronto) return;
+  estado.pedidoPr++;
+  worker.postMessage({ tipo: 'profissionais', id: estado.pedidoPr, escopo: estado.escopo, comp: estado.comp });
+}
+
+function desenharProfs() {
+  const ps = estado.profs; if (!ps) return;
+  $('prVazio').classList.add('oculto'); $('prConteudo').classList.remove('oculto');
+  ($('btnExportarProf') as HTMLButtonElement).disabled = false;
+  $('prSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  const f = estado.filtroPr;
+  const uniq = (k: 'categorias' | 'tiposVinculo') => [...new Set(ps.flatMap((p) => p[k].split(', ')))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  f.categoria = opcoes('pCategoria', uniq('categorias'), 'Todas', f.categoria);
+  f.vinculo = opcoes('pVinculo', uniq('tiposVinculo'), 'Todos', f.vinculo);
+  $<HTMLInputElement>('pBusca').value = f.busca ?? '';
+
+  const base = filtrarProfissionais(ps, { ...f, alerta: '' });
+  const nMult = base.filter((p) => p.multiplo).length, nExc = base.filter((p) => p.excessoAps || p.excessoTotal).length;
+  $('contadorProf').textContent = fmt(ps.filter((p) => p.excessoAps || p.excessoTotal).length);
+  $('contadorProf').classList.toggle('oculto', !ps.some((p) => p.excessoAps || p.excessoTotal));
+  $('prResumo').innerHTML = ([['', 'Todos', base.length], ['multiplo', 'Vínculos múltiplos', nMult], ['excesso', 'Possível excesso de carga', nExc]] as [string, string, number][])
+    .map(([v, r, q]) => `<button type="button" class="chip" data-alerta="${v}" aria-pressed="${(f.alerta ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
+
+  const lista = filtrarProfissionais(ps, f);
+  const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
+  estado.paginaPr = Math.min(estado.paginaPr, paginas - 1);
+  const pag = lista.slice(estado.paginaPr * POR_PAGINA, (estado.paginaPr + 1) * POR_PAGINA);
+  const alertas = (p: ProfissionalLinha) => [
+    p.multiplo ? `<span class="selo">${p.unidades > 1 ? `${p.unidades} unidades` : `${p.equipes} equipes`}</span>` : '',
+    p.excessoAps ? `<span class="selo alerta">APS ${fmt(p.chAps)}h</span>` : '',
+    p.excessoTotal ? `<span class="selo alerta">Estado ${fmt(p.chEstado)}h</span>` : '',
+  ].filter(Boolean).join(' ');
+  $('tabelaProf').innerHTML = `<thead><tr><th>Profissional</th><th>CNS</th><th>Categoria</th><th>Vínculo</th><th>Unidades</th><th>Equipes</th><th>Carga no recorte</th><th>Carga na APS</th><th>Carga no estado</th><th>Alertas</th></tr></thead><tbody>`
+    + pag.map((p) => `<tr><td><button type="button" class="link" data-cns="${esc(p.cns)}">${esc(p.nome)}</button></td><td class="num">${esc(p.cns)}</td><td>${esc(p.categorias)}</td><td>${esc(p.tiposVinculo)}</td><td class="num">${p.unidades}</td><td class="num">${p.equipes}</td><td class="num">${fmt(p.ch)}h</td><td class="num">${fmt(p.chAps)}h</td><td class="num">${fmt(p.chEstado)}h${p.unidadesEstado > p.unidades ? ` <small class="sub">(${p.unidadesEstado} unid.)</small>` : ''}</td><td>${alertas(p)}</td></tr>`).join('')
+    + (pag.length ? '' : '<tr><td colspan="10" class="sub">Nenhum profissional com esses filtros.</td></tr>') + '</tbody>';
+  $('prContagem').textContent = lista.length ? `${fmt(estado.paginaPr * POR_PAGINA + 1)}–${fmt(estado.paginaPr * POR_PAGINA + pag.length)} de ${fmt(lista.length)} profissionais` : '0 profissionais';
+  ($('prAnterior') as HTMLButtonElement).disabled = estado.paginaPr === 0;
+  ($('prProxima') as HTMLButtonElement).disabled = estado.paginaPr >= paginas - 1;
+}
+
+const mudarFiltroPr = (k: keyof FiltroProfissionais, v: string) => { (estado.filtroPr as Record<string, string | undefined>)[k] = v || undefined; estado.paginaPr = 0; desenharProfs(); };
+$('pCategoria').addEventListener('change', (e) => mudarFiltroPr('categoria', (e.target as HTMLSelectElement).value));
+$('pVinculo').addEventListener('change', (e) => mudarFiltroPr('vinculo', (e.target as HTMLSelectElement).value));
+let timerP = 0;
+$('pBusca').addEventListener('input', (e) => { clearTimeout(timerP); const v = (e.target as HTMLInputElement).value; timerP = window.setTimeout(() => mudarFiltroPr('busca', v), 150); });
+$('btnLimparProf').addEventListener('click', () => { estado.filtroPr = {}; estado.paginaPr = 0; desenharProfs(); });
+$('prResumo').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-alerta]'); if (b) mudarFiltroPr('alerta', b.dataset.alerta ?? ''); });
+$('prAnterior').addEventListener('click', () => { estado.paginaPr--; desenharProfs(); });
+$('prProxima').addEventListener('click', () => { estado.paginaPr++; desenharProfs(); });
+
+const dlgP = $<HTMLDialogElement>('dlgProf');
+$('dlgProfFechar').addEventListener('click', () => dlgP.close());
+$('tabelaProf').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cns]'); if (!b) return;
+  const p = estado.profs?.find((x) => x.cns === b.dataset.cns); if (!p) return;
+  $('dlgProfTitulo').textContent = p.nome;
+  $('dlgProfSub').textContent = `CNS ${p.cns} · ${p.categorias} · ${fmt(p.chEstado)}h em ${p.unidadesEstado} unidade(s) no estado`;
+  const avisos = [p.excessoAps && `Carga em equipes da APS do recorte: ${fmt(p.chAps)}h (acima de 60h).`, p.excessoTotal && `Carga somando todos os vínculos no estado: ${fmt(p.chEstado)}h (acima de 168h).`].filter(Boolean);
+  $('dlgProfAlerta').textContent = avisos.join(' ');
+  $('dlgProfAlerta').classList.toggle('oculto', !avisos.length);
+  $('dlgProfTabela').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>';
+  dlgP.showModal();
+  worker.postMessage({ tipo: 'profissional', cns: p.cns, comp: estado.comp });
+});
+function desenharVinculos(vs: { municipio: string; unidade: string; nj: string; cbo: string; vin: string; vinRaw: string; equipe: string; eq: string; ch: number; rede: boolean }[]) {
+  $('dlgProfTabela').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Natureza</th><th>CBO</th><th>Vínculo</th><th>Equipe</th><th>Carga</th></tr></thead><tbody>`
+    + vs.map((v) => `<tr class="${v.rede ? '' : 'fora-rede'}"><td>${esc(v.municipio)}</td><td>${esc(v.unidade)}${v.rede ? ' <span class="selo">rede</span>' : ''}</td><td>${esc(v.nj)}</td><td>${esc(v.cbo)}</td><td title="${esc(v.vinRaw)}">${esc(v.vin)}</td><td>${esc(v.equipe)}${v.eq && v.eq !== 'SEM EQUIPE' ? ` <small class="sub">${esc(v.eq)}</small>` : ''}</td><td class="num">${fmt(v.ch)}h</td></tr>`).join('') + '</tbody>';
+}
+$('btnExportarProf').addEventListener('click', () => {
+  const b = $<HTMLButtonElement>('btnExportarProf'); b.disabled = true; b.textContent = 'Gerando…';
+  worker.postMessage({ tipo: 'exportarProfissionais', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtroPr });
+});
 
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
@@ -271,6 +353,8 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
   else if (m.tipo === 'equipe') desenharMembros(m.membros);
+  else if (m.tipo === 'profissionais' && m.id === estado.pedidoPr) { estado.profs = m.profissionais; desenharProfs(); }
+  else if (m.tipo === 'profissional') desenharVinculos(m.vinculos);
   else if (m.tipo === 'arquivo') baixar(m.nome, m.bytes);
   else if (m.tipo === 'erro') { mostrarErro('Não foi possível processar: ' + m.mensagem); $('dashCarregando').classList.add('oculto'); }
 };

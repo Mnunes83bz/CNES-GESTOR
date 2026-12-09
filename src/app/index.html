@@ -18,7 +18,7 @@
     <button type="button" data-pagina="importar"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>Importar e processar</span></button>
     <button type="button" data-pagina="equipes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>Equipes</span><span class="contador oculto" id="contadorEquipes"></span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="breve">em breve</span></button>
-    <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="breve">em breve</span></button>
+    <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span><span class="breve">em breve</span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="breve">em breve</span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span><span class="breve">em breve</span></button>
@@ -126,12 +126,38 @@
     </section>
   </div>
 </section>
+
+<!-- PROFISSIONAIS -->
+<section id="pagProfissionais" class="oculto" style="display:flex;flex-direction:column;gap:20px">
+  <div class="cabecalho"><div><h1>Profissionais</h1><p class="sub" id="prSub">Nenhuma base carregada</p></div></div>
+  <div class="vazio" id="prVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para começar.</div>
+  <div id="prConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <div class="chips" id="prResumo" role="group" aria-label="Alertas"></div>
+    <div class="cartao filtros">
+      <label>Categoria<select id="pCategoria"></select></label>
+      <label>Tipo de vínculo<select id="pVinculo"></select></label>
+      <label class="largo">Buscar<input type="search" id="pBusca" placeholder="Nome ou CNS (pelo menos 4 dígitos)"></label>
+      <button type="button" class="btn fantasma" id="btnLimparProf">Limpar</button>
+      <button type="button" class="btn" id="btnExportarProf" disabled>Exportar XLSX</button>
+    </div>
+    <p class="sub" style="margin:0;font-size:12px">A carga soma cada vínculo uma vez, mesmo quando o profissional aparece em mais de uma equipe com o mesmo vínculo. Alertas: mais de 60h em equipes da APS do recorte, ou mais de 168h somando todos os vínculos no estado.</p>
+    <section class="cartao">
+      <div class="tabela-caixa"><table id="tabelaProf"></table></div>
+      <div class="paginacao"><span class="sub" id="prContagem"></span><span><button type="button" class="btn fantasma" id="prAnterior">Anterior</button> <button type="button" class="btn fantasma" id="prProxima">Próxima</button></span></div>
+    </section>
+  </div>
+</section>
 </main>
 </div>
 <dialog id="dlgEquipe" aria-labelledby="dlgTitulo">
   <div class="dlg-topo"><div><h2 id="dlgTitulo"></h2><p class="sub" id="dlgSub"></p></div><button type="button" class="btn fantasma" id="dlgFechar">Fechar</button></div>
   <div class="alerta oculto" id="dlgMotivo"></div>
   <div class="tabela-caixa"><table id="dlgTabela"></table></div>
+</dialog>
+<dialog id="dlgProf" aria-labelledby="dlgProfTitulo">
+  <div class="dlg-topo"><div><h2 id="dlgProfTitulo"></h2><p class="sub" id="dlgProfSub"></p></div><button type="button" class="btn fantasma" id="dlgProfFechar">Fechar</button></div>
+  <div class="alerta oculto" id="dlgProfAlerta"></div>
+  <div class="tabela-caixa"><table id="dlgProfTabela"></table></div>
 </dialog>
 <script>/*JS*/</script>
 </body>

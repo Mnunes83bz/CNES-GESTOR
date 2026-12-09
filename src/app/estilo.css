@@ -87,3 +87,5 @@ dialog::backdrop{background:rgba(19,51,76,.45)}
 .dlg-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
 .dlg-topo h2{margin:0;font-size:20px;color:#13334c}
 #dlgMotivo{margin-bottom:14px}
+.selo.alerta{background:#fde8e4;color:#8c2a17}
+tr.fora-rede td{color:#4f6575}

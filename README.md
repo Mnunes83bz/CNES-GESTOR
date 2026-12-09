@@ -4,7 +4,7 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard e Equipes. Em construção: Unidades, Profissionais, Relatórios, Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes e Profissionais. Em construção: Unidades, Relatórios, Diagnóstico e Configurações.
 
 ## Como usar
 

@@ -30,7 +30,8 @@ export interface Painel {
   motivosIncompletas: [string, number][];
 }
 
-const APS = new Set(['ESF', 'EAP', 'ESB', 'EMULTI', 'ECR', 'EAPP', 'EMAESM']);
+// Equipes da Atenção Primária para a soma de carga. A eMAESM é atenção especializada: fica fora.
+const APS = new Set(['ESF', 'EAP', 'ESB', 'EMULTI', 'ECR', 'EAPP']);
 
 export function painel(ls: Linha[]): Painel {
   const equipes = new Map<string, { l: Linha; membros: Membro[] }>();
@@ -139,4 +140,61 @@ export function filtrarEquipes(es: EquipeLinha[], f: FiltroEquipes): EquipeLinha
     (!f.sigla || e.sigla === f.sigla) &&
     (!f.situacao || (f.situacao === 'CLASSIFICADA' ? e.situacao !== AC && e.situacao !== FORA_APS : e.situacao === f.situacao)) &&
     (!q || [e.municipio, e.unidade, e.equipe, e.ine, e.cnes].join(' ').toLowerCase().includes(q)));
+}
+
+// ---------- Tela Profissionais ----------
+
+export const LIMITE_APS = 60;
+export const LIMITE_TOTAL = 168;
+
+export interface ProfissionalLinha {
+  cns: string; nome: string; categorias: string; vinculos: number; unidades: number; equipes: number;
+  /** Carga no recorte, na APS do recorte e em todo o estado (cada vínculo contado uma vez). */
+  ch: number; chAps: number; chEstado: number; unidadesEstado: number;
+  multiplo: boolean; excessoAps: boolean; excessoTotal: boolean; tiposVinculo: string;
+}
+
+/** Chave de um vínculo: o mesmo vínculo listado em duas equipes conta uma vez na carga. */
+const chaveVinculo = (l: Linha) => `${l.cnes}|${l.codCbo}|${l.vinRaw}|${l.ch}`;
+const somaVinculos = (ls: Linha[]) => { const m = new Map<string, number>(); for (const l of ls) m.set(chaveVinculo(l), l.ch); let s = 0; for (const v of m.values()) s += v; return s; };
+
+/**
+ * `ls`: linhas do recorte; `daComp`: todas as linhas da mesma competência (para a carga no estado).
+ */
+export function listaProfissionais(ls: Linha[], daComp: Linha[]): ProfissionalLinha[] {
+  const rotulo = Object.fromEntries(ORDEM_CATEGORIAS);
+  const porCns = new Map<string, Linha[]>();
+  for (const l of ls) if (l.cns) { if (!porCns.has(l.cns)) porCns.set(l.cns, []); porCns.get(l.cns)!.push(l); }
+  const estado = new Map<string, Linha[]>();
+  for (const l of daComp) if (porCns.has(l.cns)) { if (!estado.has(l.cns)) estado.set(l.cns, []); estado.get(l.cns)!.push(l); }
+  const out: ProfissionalLinha[] = [];
+  for (const [cns, rs] of porCns) {
+    const unidades = new Set(rs.map((r) => r.cnes)).size;
+    const equipes = new Set(rs.map((r) => r.chaveEquipe).filter(Boolean)).size;
+    const chAps = somaVinculos(rs.filter((r) => APS.has(r.eq)));
+    const es = estado.get(cns) ?? rs;
+    const chEstado = somaVinculos(es);
+    out.push({
+      cns, nome: rs[0].prof,
+      categorias: [...new Set(rs.map((r) => rotulo[r.cat] ?? r.cat))].join(', '),
+      vinculos: new Set(rs.map(chaveVinculo)).size, unidades, equipes,
+      ch: somaVinculos(rs), chAps, chEstado, unidadesEstado: new Set(es.map((r) => r.cnes)).size,
+      multiplo: unidades > 1 || equipes > 1,
+      excessoAps: chAps > LIMITE_APS, excessoTotal: chEstado > LIMITE_TOTAL,
+      tiposVinculo: [...new Set(rs.map((r) => r.vin))].join(', '),
+    });
+  }
+  return out.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+export interface FiltroProfissionais { alerta?: 'multiplo' | 'excesso' | ''; categoria?: string; vinculo?: string; busca?: string }
+
+export function filtrarProfissionais(ps: ProfissionalLinha[], f: FiltroProfissionais): ProfissionalLinha[] {
+  const q = (f.busca ?? '').trim().toLowerCase();
+  const qd = q.replace(/\D/g, '');
+  return ps.filter((p) =>
+    (!f.alerta || (f.alerta === 'multiplo' ? p.multiplo : p.excessoAps || p.excessoTotal)) &&
+    (!f.categoria || p.categorias.split(', ').includes(f.categoria)) &&
+    (!f.vinculo || p.tiposVinculo.split(', ').includes(f.vinculo)) &&
+    (!q || p.nome.toLowerCase().includes(q) || (qd.length >= 4 && p.cns.includes(qd))));
 }
