@@ -37,17 +37,18 @@
 <section id="pagImportar" class="oculto" style="display:flex;flex-direction:column;gap:20px">
   <div>
     <h1>Importar e processar</h1>
-    <p class="sub">Baixe o extrato no <a href="https://elasticnes.saude.gov.br/profissionais" target="_blank" rel="noopener">Elasticnes</a> (UF RJ, competência desejada, exportar em CSV) e solte o arquivo abaixo.</p>
+    <p class="sub">Baixe o extrato no <a href="https://elasticnes.saude.gov.br/profissionais" target="_blank" rel="noopener">Elasticnes</a> (UF RJ, competência desejada, exportar em CSV) e solte o arquivo abaixo. O nome do arquivo não importa: a competência é lida de dentro dele.</p>
   </div>
   <div class="erro oculto" id="erroImportar" role="alert"></div>
   <div class="linha2">
     <div style="flex:3 1 480px;display:flex;flex-direction:column;gap:16px;min-width:0">
       <div class="soltar" id="zonaSoltar">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#176a86" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-        <b style="font-size:16px;color:#13334c">Arraste os arquivos aqui</b>
-        <span class="sub" style="margin:0">.csv do Elasticnes · vários arquivos de uma vez</span>
-        <button type="button" class="btn claro" id="btnEscolher">Escolher arquivos</button>
+        <b style="font-size:16px;color:#13334c">Arraste os arquivos ou a pasta aqui</b>
+        <span class="sub" style="margin:0">.csv do Elasticnes · vários meses de uma vez · uma pasta com subpastas por competência (ex.: 2026\SET26, 2026\OUT26)</span>
+        <span style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"><button type="button" class="btn claro" id="btnEscolher">Escolher arquivos</button><button type="button" class="btn claro" id="btnEscolherPasta">Escolher pasta</button></span>
         <input type="file" id="entradaArquivo" accept=".csv" multiple hidden>
+        <input type="file" id="entradaPasta" webkitdirectory multiple hidden>
       </div>
       <div class="cartao oculto" id="cartaoProgresso">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2>Processamento</h2><span class="sub" id="textoProgresso" style="margin:0"></span></div>

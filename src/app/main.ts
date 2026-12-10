@@ -17,7 +17,8 @@ const pct = (a: number, b: number) => (b ? ((a / b) * 100).toLocaleString('pt-BR
 const worker = new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER], { type: 'text/javascript' })));
 
 interface Pronto {
-  arquivos: { nome: string; linhas: number; duplicadas: number }[];
+  arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string }[];
+  repetidas: { comp: string; arquivos: string[] }[];
   total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
@@ -70,8 +71,16 @@ document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) =
 // ---------- importar ----------
 const ETAPAS = [['leitura', 'Leitura do arquivo'], ['deduplicação', 'Deduplicação'], ['classificação', 'Classificação'], ['indicadores', 'Indicadores']];
 
-function enviar(lista: FileList | File[]) {
-  const arquivos = [...lista];
+/** Arquivo com o caminho relativo (quando veio de uma pasta), para mostrar de qual subpasta é cada extrato. */
+interface Entrada { arquivo: File; caminho: string }
+
+function enviar(lista: FileList | File[] | Entrada[], daPasta = false) {
+  let entradas: Entrada[] = [...lista].map((x) => (x instanceof File ? { arquivo: x, caminho: x.webkitRelativePath || x.name } : x));
+  // Numa pasta, só os CSV interessam (o resto é ignorado em silêncio).
+  if (daPasta) entradas = entradas.filter((e) => /\.csv$/i.test(e.arquivo.name));
+  if (daPasta && !entradas.length) { mostrarErro('Nenhum arquivo .csv nessa pasta nem nas subpastas.'); return; }
+  entradas.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+  const arquivos = entradas.map((e) => e.arquivo);
   const invalidos = arquivos.filter((a) => !/\.csv$/i.test(a.name));
   if (invalidos.length) {
     mostrarErro(`Por enquanto esta versão lê apenas CSV. No Elasticnes, escolha Exportar → CSV. (${invalidos.map((a) => a.name).join(', ')})`);
@@ -83,7 +92,7 @@ function enviar(lista: FileList | File[]) {
   $('cartaoProgresso').classList.remove('oculto');
   $('textoProgresso').textContent = `${arquivos.length} arquivo(s), ${(arquivos.reduce((s, a) => s + a.size, 0) / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
   desenharEtapas('leitura', 0);
-  worker.postMessage({ tipo: 'arquivos', arquivos });
+  worker.postMessage({ tipo: 'arquivos', arquivos, caminhos: entradas.map((e) => e.caminho) });
 }
 function desenharEtapas(etapa: string, fracao: number) {
   const i = ETAPAS.findIndex(([k]) => k === etapa);
@@ -97,8 +106,37 @@ function mostrarErro(msg: string) { $('erroImportar').textContent = msg; $('erro
 const zona = $('zonaSoltar');
 zona.addEventListener('dragover', (e) => { e.preventDefault(); zona.classList.add('sobre'); });
 zona.addEventListener('dragleave', () => zona.classList.remove('sobre'));
-zona.addEventListener('drop', (e) => { e.preventDefault(); zona.classList.remove('sobre'); if (e.dataTransfer?.files.length) enviar(e.dataTransfer.files); });
+// Pastas arrastadas: percorre as subpastas e guarda o caminho de cada arquivo.
+async function lerSoltos(dt: DataTransfer): Promise<{ entradas: Entrada[]; temPasta: boolean }> {
+  const raizes = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
+  const temPasta = raizes.some((r) => r.isDirectory);
+  if (!temPasta) return { entradas: [...dt.files].map((f) => ({ arquivo: f, caminho: f.name })), temPasta };
+  const entradas: Entrada[] = [];
+  const visitar = async (en: FileSystemEntry): Promise<void> => {
+    if (en.isFile) {
+      const f = await new Promise<File>((ok, erro) => (en as FileSystemFileEntry).file(ok, erro));
+      entradas.push({ arquivo: f, caminho: en.fullPath.replace(/^\//, '') });
+    } else if (en.isDirectory) {
+      const leitor = (en as FileSystemDirectoryEntry).createReader();
+      for (;;) {
+        const lote = await new Promise<FileSystemEntry[]>((ok, erro) => leitor.readEntries(ok, erro));
+        if (!lote.length) break;
+        for (const x of lote) await visitar(x);
+      }
+    }
+  };
+  for (const r of raizes) await visitar(r);
+  return { entradas, temPasta };
+}
+zona.addEventListener('drop', async (e) => {
+  e.preventDefault(); zona.classList.remove('sobre');
+  if (!e.dataTransfer?.items.length) return;
+  try { const { entradas, temPasta } = await lerSoltos(e.dataTransfer); enviar(entradas, temPasta); }
+  catch { if (e.dataTransfer.files.length) enviar(e.dataTransfer.files); }
+});
 $('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
+$('btnEscolherPasta').addEventListener('click', () => $<HTMLInputElement>('entradaPasta').click());
+$<HTMLInputElement>('entradaPasta').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files, true); i.value = ''; });
 $<HTMLInputElement>('entradaArquivo').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files); i.value = ''; });
 
 function desenharImportado(p: Pronto) {
@@ -106,9 +144,15 @@ function desenharImportado(p: Pronto) {
   $('textoProgresso').textContent = `Concluído em ${(p.tempos.total / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`;
   $('notaProgresso').textContent = `Leitura ${(p.tempos.leitura / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s · classificação ${(p.tempos.classificacao / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
   $('cartaoBases').classList.remove('oculto');
-  $('listaBases').innerHTML = p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
-    ? `<div class="base aviso"><div><b>${esc(a.nome)}</b><small>Mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
-    : `<div class="base"><div><b>${esc(a.nome)}</b><small>${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}</small></div></div>`).join('')
+  const compsTexto = (a: Pronto['arquivos'][number]) => a.competencias.length ? `competência ${a.competencias.map(competenciaExibicao).join(', ')}` : 'competência não identificada';
+  const alertas = (a: Pronto['arquivos'][number]) => [
+    a.competenciaNome && a.competencias.length && !a.competencias.includes(a.competenciaNome) ? `Atenção: a pasta indica ${competenciaExibicao(a.competenciaNome)}, mas o arquivo é de ${a.competencias.map(competenciaExibicao).join(', ')}. Confira se o arquivo está na pasta certa.` : '',
+    a.semCompetencia ? `${fmt(a.semCompetencia)} linhas sem competência.` : '',
+  ].filter(Boolean);
+  $('listaBases').innerHTML = (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
+    + p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
+    ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
+    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b><small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div></div>`).join('')
     + `<p class="sub">Base atual: <b>${fmt(p.total)}</b> registros · ${fmt(p.municipios)} municípios · competência ${p.competencias.map(competenciaExibicao).join(', ') || 'não identificada'}.</p>`;
   $('listaColunas').innerHTML = p.colunas.map((c) => `<li><span>${esc(c.rotulo)}</span><b class="${c.ok ? 'ok' : 'falta'}">${c.ok ? 'OK' : 'Ausente'}</b></li>`).join('')
     + `<li><span>CBO com código reconhecido</span><b class="${p.cboReconhecido > 0.99 ? 'ok' : 'falta'}">${pct(p.cboReconhecido, 1)}</b></li>`;

@@ -5,7 +5,7 @@ import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
 import { aquecer, CAMPOS, cruzar, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
-import { competenciaExibicao, norm } from '../core/normalizar';
+import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 import { aplicarRegras, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
@@ -50,16 +50,16 @@ async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<str
   return out;
 }
 
-async function carregar(arquivos: File[]) {
+async function carregar(arquivos: File[], caminhos: string[] = []) {
   const t0 = performance.now();
   const totalBytes = arquivos.reduce((s, a) => s + a.size, 0);
-  const lidos: { nome: string; cab: string[]; linhas: string[][] }[] = [];
+  const lidos: { nome: string; caminho: string; cab: string[]; linhas: string[][] }[] = [];
   let bytesAntes = 0;
   for (const a of arquivos) {
     const aoa = await lerCsv(a, (n) => passo('leitura', bytesAntes + Math.min(a.size, (n / 100000) * a.size), totalBytes));
     bytesAntes += a.size;
     passo('leitura', bytesAntes, totalBytes);
-    lidos.push({ nome: a.name, cab: aoa[0] ?? [], linhas: aoa.slice(1) });
+    lidos.push({ nome: a.name, caminho: caminhos[lidos.length] || a.name, cab: aoa[0] ?? [], linhas: aoa.slice(1) });
   }
   const tLeitura = performance.now() - t0;
 
@@ -80,8 +80,19 @@ async function carregar(arquivos: File[]) {
       if (vistas.has(k)) { dup++; continue; }
       vistas.add(k); todas.push(nova);
     }
-    return { nome: f.nome, linhas: f.linhas.length, duplicadas: dup };
+    // Competência de dentro do arquivo (dt_comp), que é a que vale; a do nome da pasta só confere.
+    const h = f.cab.map(norm);
+    const iComp = h.indexOf('dt_comp'), iAno = h.indexOf('dt_ano');
+    const comps = new Map<string, number>();
+    for (const r of f.linhas) { const c = competencia(iComp >= 0 ? r[iComp] : '', iAno >= 0 ? r[iAno] : ''); comps.set(c, (comps.get(c) ?? 0) + 1); }
+    const competencias = [...comps.keys()].filter(Boolean).sort();
+    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias, semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(f.caminho) };
   });
+  // Mesma competência em dois arquivos diferentes (ex.: o mesmo mês baixado em dias diferentes):
+  // as linhas que mudaram entre um download e outro seriam contadas duas vezes.
+  const porComp = new Map<string, string[]>();
+  for (const a of resumoArquivos) if (a.duplicadas < a.linhas) for (const c of a.competencias) porComp.set(c, [...(porComp.get(c) ?? []), a.caminho]);
+  const repetidas = [...porComp].filter(([, fs]) => fs.length > 1).map(([c, fs]) => ({ comp: c, arquivos: fs }));
   passo('deduplicação', 1, 1);
 
   passo('classificação', 0, 1);
@@ -100,6 +111,7 @@ async function carregar(arquivos: File[]) {
   post({
     tipo: 'pronto',
     arquivos: resumoArquivos,
+    repetidas,
     total: linhas.length,
     municipios: new Set(linhas.map((l) => l.municipio)).size,
     colunas,
@@ -286,7 +298,7 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
-    if (m.tipo === 'arquivos') await carregar(m.arquivos);
+    if (m.tipo === 'arquivos') await carregar(m.arquivos, m.caminhos);
     else if (m.tipo === 'painel') {
       const t = performance.now();
       const p = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));
