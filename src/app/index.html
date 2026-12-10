@@ -22,7 +22,7 @@
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
     <button type="button" data-pagina="diagnostico"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="contador oculto" id="contadorDiag"></span></button>
-    <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span><span class="breve">em breve</span></button>
+    <button type="button" data-pagina="configuracoes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span></button>
   </nav>
   <div class="rodape-lateral">Os dados ficam só neste navegador.<br>Nada é enviado para servidores.<br>Versão 2.0 · prévia</div>
 </aside>
@@ -235,6 +235,63 @@
       <div id="dgOutras"></div>
     </section>
   </div>
+</section>
+
+<!-- CONFIGURAÇÕES -->
+<section id="pagConfiguracoes" class="oculto" style="display:flex;flex-direction:column;gap:20px">
+  <div class="cabecalho">
+    <div><h1>Configurações</h1><p class="sub">Recorte da rede, tabelas de classificação, logotipo e cópia de segurança.</p></div>
+  </div>
+  <div class="alerta oculto" id="cfAviso" role="status"></div>
+  <section class="cartao">
+    <h2>Recorte da rede principal</h2>
+    <p class="sub">Define o que conta como “Rede FMS Niterói” no modo de análise. Os outros modos partem deste recorte.</p>
+    <form id="formRede" class="filtros" style="padding:0">
+      <label>Município<input type="text" id="cfMunicipio" list="cfMunicipios" autocomplete="off" required><datalist id="cfMunicipios"></datalist></label>
+      <label>Natureza jurídica<select id="cfNatureza"><option>PÚBLICO</option><option>PRIVADO</option><option>SEM FINS LUCRATIVOS</option></select></label>
+      <label>Gestão<select id="cfGestao"><option>MUNICIPAL</option><option>ESTADUAL</option><option>DUPLA</option></select></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;min-width:0;min-height:44px"><input type="checkbox" id="cfAtendeSus"> Só unidades que atendem SUS</label>
+      <button type="submit" class="btn" id="cfRedeSalvar" disabled>Salvar recorte</button>
+      <button type="button" class="btn fantasma" id="cfRedePadrao">Voltar ao padrão</button>
+    </form>
+    <p class="sub" id="cfRedeEfeito" role="status" style="margin:12px 0 0"></p>
+    <p class="sub oculto" id="cfRedeAviso" role="status" style="margin:6px 0 0"></p>
+    <p class="sub" id="cfRedeStatus" style="margin:6px 0 0;font-size:12px"></p>
+  </section>
+  <section class="cartao">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+      <div><h2>Tabelas de classificação em uso</h2><p class="sub" style="margin:4px 0 0">A configuração padrão com as regras da GTIR por cima. É isto que classifica cada registro.</p></div>
+      <button type="button" class="btn fantasma" id="cfNovoCodigo">Novo código de vínculo</button>
+    </div>
+    <div class="abas" id="cfAbas" role="tablist" style="margin:14px 0 10px">
+      <button type="button" role="tab" data-aba="vinculo" aria-selected="true">Vínculos</button>
+      <button type="button" role="tab" data-aba="cbo" aria-selected="false">CBO</button>
+      <button type="button" role="tab" data-aba="equipe" aria-selected="false">Tipos de equipe</button>
+    </div>
+    <div class="tabela-caixa" style="max-height:520px;overflow:auto"><table id="cfTabela"></table></div>
+    <p class="sub" id="cfTabelaNota" style="font-size:12px;margin:10px 0 0"></p>
+  </section>
+  <div class="linha2">
+    <section class="cartao" style="flex:1 1 320px">
+      <h2>Logotipo do PDF</h2>
+      <p class="sub">Aparece no cabeçalho dos relatórios em PDF. PNG, JPG ou SVG, até 400 KB.</p>
+      <div id="cfLogo" style="margin-bottom:12px"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn claro" id="cfLogoCarregar">Carregar imagem</button><button type="button" class="btn fantasma oculto" id="cfLogoRemover">Remover</button></div>
+      <input type="file" id="cfEntradaLogo" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden>
+    </section>
+    <section class="cartao" style="flex:1 1 320px">
+      <h2>Cópia de segurança</h2>
+      <p class="sub">Um arquivo .json com a Regional_TAB, as regras da GTIR, os modelos de relatório, o logotipo e o recorte. Serve para levar a configuração a outro computador ou guardar antes de mudar algo. Não leva os extratos, nem nomes ou CNS.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn" id="cfExportar">Exportar configurações</button><button type="button" class="btn claro" id="cfImportar">Restaurar de um arquivo</button><button type="button" class="btn fantasma oculto" id="cfDesfazerCopia">Desfazer a última restauração</button></div>
+      <input type="file" id="cfEntradaCopia" accept=".json,application/json" hidden>
+    </section>
+  </div>
+  <section class="cartao">
+    <h2>Dados guardados neste navegador</h2>
+    <p class="sub">Nada disso sai do computador. Apagar a base não mexe nas configurações, e vice-versa.</p>
+    <ul class="checagem" id="cfGuardados"></ul>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button type="button" class="btn fantasma" id="cfApagarBase">Apagar a base guardada</button><button type="button" class="btn fantasma" id="cfPadrao">Voltar tudo ao padrão</button></div>
+  </section>
 </section>
 
 <!-- RELATÓRIOS -->

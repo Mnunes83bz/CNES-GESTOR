@@ -5,6 +5,7 @@ import { AC, CONFIG_PADRAO } from '../config/padrao';
 import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
 import { iniciarRelatorios } from './relatorios';
 import { iniciarDiagnostico } from './diagnostico';
+import { iniciarConfiguracoes } from './configuracoes';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -26,7 +27,7 @@ interface Pronto {
   restaurado?: boolean;
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico' | 'configuracoes';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -50,6 +51,7 @@ const estado = {
   paginaUn: 0,
   regional: [] as Unidade[],
   regionalInfo: '',
+  baseGuardada: '',
 };
 
 // ---------- navegação ----------
@@ -65,6 +67,8 @@ function abrir(p: Pagina) {
   $('pagUnidades').classList.toggle('oculto', p !== 'unidades');
   $('pagRelatorios').classList.toggle('oculto', p !== 'relatorios');
   $('pagDiagnostico').classList.toggle('oculto', p !== 'diagnostico');
+  $('pagConfiguracoes').classList.toggle('oculto', p !== 'configuracoes');
+  if (p === 'configuracoes') configuracoes.pedir();
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
   window.scrollTo({ top: 0 });
 }
@@ -565,6 +569,7 @@ const relatorios = iniciarRelatorios({
     'Configuração': `v${CONFIG_PADRAO.versao} (padrão de ${CONFIG_PADRAO.data})`,
     'Regras da GTIR': diagnostico.regras().length ? `${diagnostico.regras().length} regra(s) · ${diagnostico.info()}` : 'nenhuma regra além da configuração padrão',
     'Regional_TAB': `${estado.regional.length} unidades · ${estado.regionalInfo}`,
+    'Recorte da rede': configuracoes.redeInfo(),
     'Gerado em': new Date().toLocaleString('pt-BR'),
     'Ferramenta': 'CNES Gestor 2.0',
   }),
@@ -582,10 +587,22 @@ const diagnostico = iniciarDiagnostico({
   irUnidades: (alerta) => { estado.filtroUn = { alerta }; estado.paginaUn = 0; abrir('unidades'); desenharUnidades(); },
 });
 
+// ---------- configurações ----------
+const configuracoes = iniciarConfiguracoes({
+  worker, esc, fmt,
+  pronto: () => !!estado.pronto,
+  comp: () => estado.comp,
+  regras: () => diagnostico.regras(),
+  regional: () => estado.regional,
+  editarRegra: (tipo, codigo) => diagnostico.editarCodigo(tipo, codigo),
+  logoMudou: () => relatorios.logoMudou(),
+  baseGuardada: () => estado.baseGuardada,
+});
+
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
-  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m)) return;
+  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m) || configuracoes.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
   else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
   else if (m.tipo === 'pronto') {
@@ -600,6 +617,7 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'semBaseGuardada') { /* primeira vez ou base limpa: nada a fazer */ }
   else if (m.tipo === 'guardando') $('statusGuardado').textContent = 'Guardando a base neste navegador…';
   else if (m.tipo === 'guardado') {
+    estado.baseGuardada = m.erro ? '' : `${[...m.competencias].sort().map(competenciaExibicao).join(', ')} · ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
     $('statusGuardado').textContent = m.erro
       ? `Não foi possível guardar a base neste navegador (${m.erro}). Ela vale até fechar a página.`
       : `Guardada neste navegador: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
@@ -611,7 +629,8 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'profissional') desenharVinculos(m.vinculos);
   else if (m.tipo === 'unidades' && m.id === estado.pedidoUn) { estado.unids = m.unidades; desenharUnidades(); }
   else if (m.tipo === 'unidade') desenharUnidade(m);
-  else if (m.tipo === 'reprocessado' && m.origem === 'regras') { pedirTudo(); diagnostico.reprocessado(m.ms); }
+  else if (m.tipo === 'reprocessado' && m.origem === 'regras') { pedirTudo(); diagnostico.reprocessado(m.ms); if (estado.pagina === 'configuracoes') configuracoes.regrasMudaram(); }
+  else if (m.tipo === 'reprocessado' && m.origem === 'rede') { pedirTudo(); configuracoes.reprocessado(m.ms); }
   else if (m.tipo === 'reprocessado') { pedirTudo(); avisoRegional(`${$('regAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(m.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); }
   else if (m.tipo === 'regionalImportada') {
     if (!m.unidades.length) avisoRegional(`Nenhuma unidade válida em ${m.nome}. Confira se há uma coluna CNES.`);

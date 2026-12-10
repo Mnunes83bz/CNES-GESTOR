@@ -477,6 +477,7 @@ export function iniciarRelatorios(ctx: Contexto) {
 
   return {
     pedir,
+    logoMudou: desenharLogo,
     mostrarConteudo() { $('relVazio').classList.add('oculto'); $('relConteudo').classList.remove('oculto'); },
     onMensagem(m: { tipo: string; [k: string]: unknown }): boolean {
       if (m.tipo === 'relatorio') {
