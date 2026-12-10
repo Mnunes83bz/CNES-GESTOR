@@ -353,7 +353,11 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
   ];
   const bytes = gerarXlsx([
     { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
-    ...(p.comNomes ? [(() => { const ln = listaNominal(baseRel(p), p.def, redeDe); return { nome: 'Profissionais', titulo: 'Profissionais que formam este relatório', contexto: `${ln.linhas.length} vínculos (o mesmo vínculo em duas equipes aparece uma vez) · ${contexto(p)} · contém nomes e CNS`, cabecalho: ln.colunas, linhas: ln.linhas }; })()] : []),
+    ...(p.comNomes ? [(() => {
+      // No XLSX a lista fica plana (os campos do grupo viram colunas), para filtrar e ordenar no Excel.
+      const ln = listaNominal(baseRel(p), p.def, redeDe);
+      return { nome: 'Profissionais', titulo: 'Profissionais que formam este relatório', contexto: `${ln.vinculos} vínculos (o mesmo vínculo em duas equipes aparece uma vez) · ${contexto(p)} · contém nomes e CNS`, cabecalho: [...ln.campos, ...ln.colunas], linhas: ln.grupos.flatMap((g) => g.linhas.map((l) => [...g.titulo, ...l])) };
+    })()] : []),
     { nome: 'Sobre este relatório', titulo: 'Como este relatório foi gerado', contexto: 'Informações para conferir e refazer o resultado', cabecalho: ['Item', 'Valor'], linhas: sobre },
   ]);
   return { bytes, nome: `relatorio_${norm(p.titulo).replace(/[^a-z0-9]+/g, '-').slice(0, 50)}_${usaTodasComps(p) ? 'todas' : p.comp}.xlsx` };
@@ -446,7 +450,11 @@ self.onmessage = async (e: MessageEvent) => {
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome: `detalhe_${new Date().toISOString().slice(0, 10)}.xlsx`, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'listaNominal') {
       const ln = listaNominal(baseRel(m), m.def, redeDe);
-      post({ tipo: 'listaNominal', id: m.id, colunas: ln.colunas, linhas: ln.linhas.slice(0, 5000), total: ln.linhas.length });
+      // No PDF, até 5.000 vínculos; o resto fica para o XLSX.
+      let resta = 5000;
+      const grupos = [];
+      for (const g of ln.grupos) { if (resta <= 0) break; grupos.push({ ...g, linhas: g.linhas.slice(0, resta), cortado: g.linhas.length > resta }); resta -= g.linhas.length; }
+      post({ tipo: 'listaNominal', id: m.id, campos: ln.campos, colunas: ln.colunas, grupos, total: ln.vinculos, gruposTotal: ln.grupos.length });
     } else if (m.tipo === 'exportarRelatorio') {
       const { bytes, nome } = exportarRelatorio(m);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);

@@ -103,11 +103,14 @@ describe('várias medidas na mesma tabela', async () => {
 
 describe('lista nominal', async () => {
   const { listaNominal } = await import('../src/core/relatorio');
-  it('um vínculo por linha, com os campos da tabela, nome e CNS', () => {
+  it('agrupada pelos campos das linhas, sem repetir colunas, com subtotais', () => {
     const ln = listaNominal(so10, def({ linhas: ['cnes'], colunas: ['categoria'] }), rede);
-    expect(ln.colunas.slice(0, 4)).toEqual(['CNES', 'Categoria', 'Competência', 'Profissional']);
-    // médico 10: unidade 1 (mesmo vínculo em 2 equipes = 1 linha) e unidade 2; enfermeiro 11
-    expect(ln.linhas).toHaveLength(3);
-    expect(ln.linhas.find((l) => l[1] === 'Médico' && l[0] === '0000001')).toEqual(['0000001', 'Médico', '10/2026', 'P10', '10', 'U1', '225142 MEDICO', 'SERVIDOR', 'A | B', 40]);
+    expect(ln.campos).toEqual(['CNES']);
+    // sem Competência (uma só) nem Unidade (o grupo já é a unidade)
+    expect(ln.colunas).toEqual(['Categoria', 'Profissional', 'CNS', 'CBO', 'Vínculo', 'Equipes', 'Carga (h)']);
+    expect(ln.grupos.map((g) => [g.titulo[0], g.profissionais, g.vinculos, g.horas])).toEqual([['0000001', 2, 2, 80], ['0000002', 1, 1, 20]]);
+    // médico 10 na unidade 1: o mesmo vínculo em duas equipes aparece uma vez
+    expect(ln.grupos[0].linhas.find((l) => l[0] === 'Médico')).toEqual(['Médico', 'P10', '10', '225142 MEDICO', 'SERVIDOR', 'A | B', 40]);
+    expect(ln.vinculos).toBe(3);
   });
 });

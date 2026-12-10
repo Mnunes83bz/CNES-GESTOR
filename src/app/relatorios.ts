@@ -398,7 +398,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     pedidoLista++; pdfPendente = { w, id: pedidoLista };
     worker.postMessage({ tipo: 'listaNominal', id: pedidoLista, ...pedidoBase() });
   });
-  function escreverPdf(w: Window, lista: { colunas: string[]; linhas: (string | number)[][]; total: number } | null) {
+  function escreverPdf(w: Window, lista: { campos: string[]; colunas: string[]; grupos: { titulo: string[]; linhas: (string | number)[][]; profissionais: number; vinculos: number; horas: number; cortado: boolean }[]; total: number; gruposTotal: number } | null) {
     const r = st.res; if (!r) return;
     const logo = (() => { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } })();
     // O PDF leva todas as linhas: desenha sem paginação, copia e volta à página atual.
@@ -411,9 +411,18 @@ export function iniciarRelatorios(ctx: Contexto) {
       ? { rotulo: msP.map(rotMed).join(' e '), regra: msP.map((m) => `${rotMed(m)}: ${MEDIDAS.find((x) => x.id === m)!.regra}`).join(' ') }
       : MEDIDAS.find((m) => m.id === st.def.medida)!;
     const car = ctx.carimbo();
-    const anexo = lista ? `<h3 style="page-break-before:always;font-size:13px;margin:0 0 4px">Profissionais que formam este relatório</h3>
-      <p class="nota" style="margin:0 0 6px">${fmt(lista.total)} vínculos (o mesmo vínculo em duas equipes aparece uma vez). Contém nomes e CNS: documento de uso restrito.${lista.total > lista.linhas.length ? ` Mostrando os primeiros ${fmt(lista.linhas.length)}; a lista completa sai no XLSX.` : ''}</p>
-      <table><thead><tr>${lista.colunas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${lista.linhas.map((l) => `<tr>${l.map((v) => `<td${typeof v === 'number' ? ' class="cel"' : ''}>${esc(typeof v === 'number' ? fmt(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    const anexo = lista ? (() => {
+      const mostrados = lista.grupos.reduce((n, g) => n + g.linhas.length, 0);
+      const corpoGrupo = (g: (typeof lista.grupos)[number]) => `<section class="grupo-lista">
+        ${g.titulo.length ? `<h4>${g.titulo.map((v, k) => `<span class="campo-g">${esc(lista.campos[k])}:</span> ${esc(v)}`).join(' <span class="sep">›</span> ')}</h4>` : ''}
+        <p class="sub-g">${fmt(g.profissionais)} profissiona${g.profissionais === 1 ? 'l' : 'is'} · ${fmt(g.vinculos)} vínculo${g.vinculos === 1 ? '' : 's'} · ${fmt(g.horas)}h</p>
+        <table class="lista"><thead><tr>${lista.colunas.map((c) => `<th${c === 'Carga (h)' ? ' class="n"' : ''}>${esc(c)}</th>`).join('')}</tr></thead><tbody>${g.linhas.map((l) => `<tr>${l.map((v) => `<td${typeof v === 'number' ? ' class="n"' : ''}>${esc(typeof v === 'number' ? fmt(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+        ${g.cortado ? '<p class="nota">Lista interrompida aqui (limite do PDF). A lista completa sai no XLSX.</p>' : ''}
+      </section>`;
+      return `<h3 class="anexo">Profissionais que formam este relatório</h3>
+      <p class="nota" style="margin:0 0 8px">${fmt(lista.total)} vínculos em ${fmt(lista.gruposTotal)} grupo${lista.gruposTotal === 1 ? '' : 's'}${lista.campos.length ? ` (por ${lista.campos.join(' › ').toLowerCase()})` : ''}, em ordem de nome. O mesmo vínculo listado em duas equipes aparece uma vez. Contém nomes e CNS: documento de uso restrito.${lista.total > mostrados ? ` Mostrando ${fmt(mostrados)}; a lista completa sai no XLSX.` : ''}</p>
+      ${lista.grupos.map(corpoGrupo).join('')}`;
+    })() : '';
     w.document.open();
     w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo())}</title><style>
       @page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#173143;font-size:10px}
@@ -423,7 +432,13 @@ export function iniciarRelatorios(ctx: Contexto) {
       table{border-collapse:collapse;width:100%}th,td{border:1px solid #d3dfdb;padding:3px 5px}th{background:#13334c;color:#fff}
       td.cel,td.var,th.tot{text-align:right}.tot{font-weight:bold;background:#f3f7f6}th.tot{color:#13334c}tr.linha-total td{font-weight:bold;background:#f3f7f6}
       td.rot.rep{color:transparent}.nota{margin-top:8px;color:#4f6575}footer{margin-top:10px;color:#4f6575;font-size:9px;border-top:1px solid #d3dfdb;padding-top:6px}
-      thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body>
+      thead{display:table-header-group}tr{page-break-inside:avoid}
+      h3.anexo{page-break-before:always;font-size:13px;margin:0 0 4px}
+      .grupo-lista{margin:0 0 12px}.grupo-lista h4{font-size:11px;margin:10px 0 2px;padding:4px 6px;background:#e8f0ee;border-left:3px solid #13334c;page-break-after:avoid}
+      .grupo-lista .campo-g{color:#4f6575;font-weight:normal}.grupo-lista .sep{color:#9db3bd}
+      .grupo-lista .sub-g{margin:0 0 4px;color:#4f6575;font-size:9px;page-break-after:avoid}
+      table.lista th{background:#f3f7f6;color:#13334c;text-align:left;font-weight:bold}table.lista td,table.lista th{border:0;border-bottom:1px solid #e3ece9;padding:2px 5px}
+      table.lista .n{text-align:right}</style></head><body>
       <header>${logo ? `<img src="${logo}" alt="Logotipo">` : '<div class="logo-vazio">LOGOTIPO</div>'}<div><h1>${esc(titulo())}</h1><h2>Fundação Municipal de Saúde de Niterói · GTIR</h2></div></header>
       <p><b>${esc(med.rotulo)}</b>${st.op.percentual !== 'valor' ? ' (%)' : ''} · ${esc(st.contexto)}</p>
       ${tabela.outerHTML}

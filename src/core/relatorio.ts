@@ -313,33 +313,74 @@ export function detalhar(ls: Linha[], def: Definicao, rede: (l: Linha) => boolea
   return { colunas: ['Competência', 'Profissional', 'CNS', 'Unidade', 'Categoria', 'CBO', 'Vínculo', 'Equipe', 'INE', 'Carga (h)'], linhas, valor, explicacao: `${linhas.length} registros do CNES.`, temNomes: true };
 }
 
+export interface GrupoNominal {
+  /** Valores dos campos de linha da tabela (o título do grupo). */
+  titulo: string[];
+  linhas: (string | number)[][];
+  profissionais: number;
+  vinculos: number;
+  horas: number;
+}
+export interface ListaNominal {
+  /** Rótulos dos campos de linha (os títulos dos grupos). */
+  campos: string[];
+  /** Colunas dentro de cada grupo. */
+  colunas: string[];
+  grupos: GrupoNominal[];
+  vinculos: number;
+}
+
 /**
- * Lista nominal de quem forma a tabela: um vínculo por linha (o mesmo vínculo em duas equipes aparece uma vez),
- * com os valores dos campos de linhas e colunas, para anexar às exportações quando o usuário pede nomes.
+ * Lista nominal de quem forma a tabela, agrupada pelos campos das linhas do relatório.
+ * Um vínculo por linha (o mesmo vínculo em duas equipes aparece uma vez), em ordem de nome.
+ * Colunas que só repetiriam o título do grupo, ou um campo da tabela, ficam de fora.
  */
-export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => boolean): { colunas: string[]; linhas: (string | number)[][] } {
-  const dims = [...def.linhas, ...def.colunas.filter((c) => !def.linhas.includes(c))];
+export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => boolean): ListaNominal {
+  const sel = filtrar(ls, def, rede);
+  const grupoDims = def.linhas;
+  const colDims = def.colunas.filter((c) => !grupoDims.includes(c));
+  const dims = [...grupoDims, ...colDims];
+  const variasComps = new Set(sel.map((l) => l.comp)).size > 1;
+  const temCbo = dims.some((c) => c === 'cbo' || c === 'cboDescricao');
   const g = new Map<string, Linha>();
   const equipes = new Map<string, Set<string>>();
-  for (const l of filtrar(ls, def, rede)) {
+  for (const l of sel) {
     const r = rede(l);
     const k = chaveVinc(l) + SEP + dims.map((c) => valorCampo(l, c, r)).join(SEP);
     if (!g.has(k)) { g.set(k, l); equipes.set(k, new Set()); }
     if (l.equipe) equipes.get(k)!.add(l.equipe);
   }
   const uni = (l: Linha) => (l.sigla !== AC ? l.sigla : l.nome);
-  // Colunas fixas; as que repetem um campo já usado na tabela saem.
-  const fixas: [string, CampoId | null, (l: Linha, k: string) => string | number][] = [
-    ['Competência', 'comp', (l) => competenciaExibicao(l.comp)], ['Profissional', null, (l) => l.prof], ['CNS', null, (l) => l.cns],
-    ['Unidade', 'unidade', uni], ['CBO', 'cbo', (l) => `${l.codCbo} ${l.descCbo}`.trim()], ['Vínculo', 'vinculo', (l) => l.vin],
-    ['Equipes', null, (_, k) => [...equipes.get(k)!].join(' | ')], ['Carga (h)', null, (l) => l.ch],
+  const fixas: [string, boolean, (l: Linha, k: string) => string | number][] = [
+    ['Competência', variasComps && !dims.includes('comp'), (l) => competenciaExibicao(l.comp)],
+    ['Profissional', true, (l) => l.prof], ['CNS', true, (l) => l.cns],
+    ['Unidade', !dims.includes('unidade') && !dims.includes('cnes'), uni],
+    ['CBO', !temCbo, (l) => `${l.codCbo} ${l.descCbo}`.trim()],
+    ['Vínculo', !dims.includes('vinculo'), (l) => l.vin],
+    ['Equipes', !dims.includes('equipe'), (_, k) => [...equipes.get(k)!].join(' | ')],
+    ['Carga (h)', true, (l) => l.ch],
   ];
-  const usadas = fixas.filter(([, c]) => !c || !dims.includes(c));
-  const linhas = [...g.entries()].map(([k, l]) => {
+  const usadas = fixas.filter(([, usar]) => usar);
+  const grupos = new Map<string, { titulo: string[]; itens: { cols: string[]; l: Linha; k: string }[] }>();
+  for (const [k, l] of g) {
     const r = rede(l);
-    return [...dims.map((c) => valorCampo(l, c, r)), ...usadas.map(([, , f]) => f(l, k))];
-  }).sort((a, b) => { for (let i = 0; i < dims.length + 2; i++) { const d = COLL.compare(String(a[i]), String(b[i])); if (d) return d; } return 0; });
-  return { colunas: [...dims.map((c) => ROTULO_CAMPO[c]), ...usadas.map(([n]) => n)], linhas };
+    const titulo = grupoDims.map((c) => valorCampo(l, c, r));
+    const tk = titulo.join(SEP);
+    if (!grupos.has(tk)) grupos.set(tk, { titulo, itens: [] });
+    grupos.get(tk)!.itens.push({ cols: colDims.map((c) => valorCampo(l, c, r)), l, k });
+  }
+  const ordGrupo = (a: string[], b: string[]) => { for (let i = 0; i < grupoDims.length; i++) { const d = ordemValor(grupoDims[i])(a[i], b[i]); if (d) return d; } return 0; };
+  const lista = [...grupos.values()].sort((a, b) => ordGrupo(a.titulo, b.titulo)).map(({ titulo, itens }) => {
+    itens.sort((a, b) => { for (let i = 0; i < colDims.length; i++) { const d = ordemValor(colDims[i])(a.cols[i], b.cols[i]); if (d) return d; } return COLL.compare(a.l.prof, b.l.prof); });
+    return {
+      titulo,
+      linhas: itens.map(({ cols, l, k }) => [...cols, ...usadas.map(([, , f]) => f(l, k))]),
+      profissionais: new Set(itens.map(({ l }) => chaveProf(l))).size,
+      vinculos: itens.length,
+      horas: itens.reduce((s, { l }) => s + l.ch, 0),
+    };
+  });
+  return { campos: grupoDims.map((c) => ROTULO_CAMPO[c]), colunas: [...colDims.map((c) => ROTULO_CAMPO[c]), ...usadas.map(([n]) => n)], grupos: lista, vinculos: g.size };
 }
 
 // ---------- modelos prontos ----------
