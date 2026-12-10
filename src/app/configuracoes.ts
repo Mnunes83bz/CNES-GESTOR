@@ -2,6 +2,7 @@
 // cópia de segurança de tudo o que fica guardado no navegador e limpeza desses dados.
 import { AC, CONFIG_PADRAO, type Config } from '../config/padrao';
 import { limparUnidade } from '../core/regional';
+import { logoValido, modeloValido } from '../core/relatorio';
 import { salvarArquivo } from './salvar';
 import { aplicarRegras, CATEGORIAS, importarRegras, NOME_TIPO_REGRA, type Regra, type TipoRegra } from '../core/regras';
 
@@ -78,12 +79,12 @@ export function lerCopia(json: unknown): { itens: [string, string][]; resumo: st
         resumo.push(`${regras.length} regra(s) da GTIR${ignoradas ? ` (${ignoradas} inválida(s) ignorada(s))` : ''}`);
       } catch { ignorados.push(nome); }
     } else if (chave === 'cnesGestor.modelos.v1') {
-      const ms = Array.isArray(v) ? v.filter((m) => m && typeof m === 'object' && typeof (m as { nome?: unknown }).nome === 'string' && Array.isArray((m as { linhas?: unknown }).linhas)) : [];
+      const ms = Array.isArray(v) ? v.filter(modeloValido) : [];
       if (!ms.length) { ignorados.push(nome); continue; }
       itens.push([chave, JSON.stringify(ms)]);
       resumo.push(`${ms.length} modelo(s) de relatório`);
     } else if (chave === CHAVE_LOGO) {
-      if (typeof v !== 'string' || !/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/.test(v) || v.length > 600_000) { ignorados.push(nome); continue; }
+      if (!logoValido(v)) { ignorados.push(nome); continue; }
       itens.push([chave, v]);
       resumo.push('logotipo do PDF');
     } else if (chave === CHAVE_REDE) {
@@ -210,7 +211,7 @@ export function iniciarConfiguracoes(ctx: Contexto) {
     if (!a.type.startsWith('image/')) { avisoGeral('Escolha um arquivo de imagem (PNG, JPG ou SVG).'); return; }
     if (a.size > 400 * 1024) { avisoGeral('A imagem do logotipo deve ter no máximo 400 KB.'); return; }
     const fr = new FileReader();
-    fr.onload = () => { if (!gravarTexto(CHAVE_LOGO, String(fr.result))) avisoGeral('O navegador não deixou guardar o logotipo.'); desenharLogo(); ctx.logoMudou(); desenharGuardados(); };
+    fr.onload = () => { if (!logoValido(String(fr.result))) { avisoGeral('Escolha um arquivo de imagem (PNG, JPG ou SVG).'); return; } if (!gravarTexto(CHAVE_LOGO, String(fr.result))) avisoGeral('O navegador não deixou guardar o logotipo.'); desenharLogo(); ctx.logoMudou(); desenharGuardados(); };
     fr.readAsDataURL(a);
   });
   $('cfLogoRemover').addEventListener('click', () => { apagar(CHAVE_LOGO); desenharLogo(); ctx.logoMudou(); desenharGuardados(); });

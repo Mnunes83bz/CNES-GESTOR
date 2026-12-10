@@ -1,6 +1,6 @@
 // Tela Relatórios: montagem por clique ou arraste, filtros por valor, detalhe de cada número,
 // modelos prontos e salvos, exportação XLSX e PDF.
-import { CAMPOS, MEDIDAS, medidasDe, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
+import { CAMPOS, logoValido, MEDIDAS, medidasDe, modeloValido, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
 import { SETOR } from '../exportar/xlsx';
 import { noVisualizador, salvarArquivo } from './salvar';
 
@@ -45,7 +45,13 @@ export function iniciarRelatorios(ctx: Contexto) {
   };
 
   // ---------- modelos ----------
-  const lerSalvos = (): ModeloSalvo[] => { try { return JSON.parse(localStorage.getItem(CHAVE_MODELOS) || '[]'); } catch { return []; } };
+  // A lista pode vir da configuração compartilhada da equipe: só entram modelos com campos e medidas conhecidos.
+  const lerSalvos = (): ModeloSalvo[] => {
+    try {
+      const j: unknown = JSON.parse(localStorage.getItem(CHAVE_MODELOS) || '[]');
+      return (Array.isArray(j) ? j : []).filter(modeloValido).map((m: ModeloSalvo) => ({ ...m, id: String(m.id ?? ''), filtros: m.filtros ?? {} }));
+    } catch { return []; }
+  };
   const gravarSalvos = (ms: ModeloSalvo[]) => { try { localStorage.setItem(CHAVE_MODELOS, JSON.stringify(ms)); return true; } catch { return false; } };
   const todosModelos = (): (Modelo | ModeloSalvo)[] => [...MODELOS_PRONTOS, ...lerSalvos()];
 
@@ -92,8 +98,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     const i = e.target as HTMLInputElement; const a = i.files?.[0]; i.value = ''; if (!a) return;
     try {
       const j = JSON.parse(await a.text());
-      const validos = (Array.isArray(j?.modelos) ? j.modelos : []).filter((m: ModeloSalvo) => m && typeof m.nome === 'string' && Array.isArray(m.linhas) && Array.isArray(m.colunas) && MEDIDAS.some((x) => x.id === m.medida)
-        && [...m.linhas, ...m.colunas, ...Object.keys(m.filtros ?? {})].every((c) => c in ROTULO_CAMPO));
+      const validos = (Array.isArray(j?.modelos) ? j.modelos : []).filter(modeloValido);
       const nomes = new Set(validos.map((m: ModeloSalvo) => m.nome));
       gravarSalvos([...lerSalvos().filter((m) => !nomes.has(m.nome)), ...validos.map((m: ModeloSalvo, k: number) => ({ ...m, filtros: m.filtros ?? {}, id: 'm' + Date.now() + k }))]);
       popularModelos();
@@ -112,11 +117,11 @@ export function iniciarRelatorios(ctx: Contexto) {
     $('relPaleta').innerHTML = CAMPOS.map((c) => `<span class="campo ${emEixo().has(c.id) && emFiltro().has(c.id) ? 'usado' : ''}" draggable="true" data-campo="${c.id}"><small>${esc(c.grupo)}</small>${esc(c.rotulo)}</span>`).join('');
     const chip = (c: CampoId, z: Zona, k: number, n: number) => {
       const vals = z === 'filtros' ? st.def.filtros[c] ?? [] : [];
-      return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${c}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${c}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.length > 3 ? `${vals.length} valores (${vals.slice(0, 2).join(', ')}…)` : vals.join(', ')) : 'escolher valores'}</span>` : ''}`
-        + (z !== 'filtros' ? `<button type="button" data-filtrar="${c}" class="${st.def.filtros[c]?.length ? 'filtrado' : ''}" aria-label="Filtrar valores de ${esc(ROTULO_CAMPO[c])}" title="${st.def.filtros[c]?.length ? `Filtrado: ${esc(st.def.filtros[c]!.join(', '))}` : 'Filtrar valores'}">⛉${st.def.filtros[c]?.length ? `<small>${st.def.filtros[c]!.length}</small>` : ''}</button>` : '')
-        + (z !== 'filtros' && k > 0 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="-1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para antes">◀</button>` : '')
-        + (z !== 'filtros' && k < n - 1 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para depois">▶</button>` : '')
-        + `<button type="button" data-tirar="${c}" data-zona="${z}" aria-label="Tirar ${esc(ROTULO_CAMPO[c])}">✕</button></span>`;
+      return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${esc(c)}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${esc(c)}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.length > 3 ? `${vals.length} valores (${vals.slice(0, 2).join(', ')}…)` : vals.join(', ')) : 'escolher valores'}</span>` : ''}`
+        + (z !== 'filtros' ? `<button type="button" data-filtrar="${esc(c)}" class="${st.def.filtros[c]?.length ? 'filtrado' : ''}" aria-label="Filtrar valores de ${esc(ROTULO_CAMPO[c])}" title="${st.def.filtros[c]?.length ? `Filtrado: ${esc(st.def.filtros[c]!.join(', '))}` : 'Filtrar valores'}">⛉${st.def.filtros[c]?.length ? `<small>${st.def.filtros[c]!.length}</small>` : ''}</button>` : '')
+        + (z !== 'filtros' && k > 0 ? `<button type="button" data-mover="${esc(c)}" data-zona="${z}" data-dir="-1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para antes">◀</button>` : '')
+        + (z !== 'filtros' && k < n - 1 ? `<button type="button" data-mover="${esc(c)}" data-zona="${z}" data-dir="1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para depois">▶</button>` : '')
+        + `<button type="button" data-tirar="${esc(c)}" data-zona="${z}" aria-label="Tirar ${esc(ROTULO_CAMPO[c])}">✕</button></span>`;
     };
     $('zonaLinhas').innerHTML = st.def.linhas.map((c, k) => chip(c, 'linhas', k, st.def.linhas.length)).join('') || '<span class="sub">Nenhum campo: uma linha só</span>';
     $('zonaColunas').innerHTML = st.def.colunas.map((c, k) => chip(c, 'colunas', k, st.def.colunas.length)).join('') || '<span class="sub">Nenhum campo: uma coluna só</span>';
@@ -127,7 +132,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     });
     $<HTMLSelectElement>('relMedida').value = st.def.medida;
     const ms = medidasDe(st.def);
-    $('relMedidasExtra').innerHTML = ms.slice(1).map((m) => `<span class="chip-campo">${esc(rotMed(m))}<button type="button" data-tirar-medida="${m}" aria-label="Tirar ${esc(rotMed(m))}">✕</button></span>`).join('');
+    $('relMedidasExtra').innerHTML = ms.slice(1).map((m) => `<span class="chip-campo">${esc(rotMed(m))}<button type="button" data-tirar-medida="${esc(m)}" aria-label="Tirar ${esc(rotMed(m))}">✕</button></span>`).join('');
     $<HTMLSelectElement>('relAddMedida').innerHTML = '<option value="">+ Outra medida</option>' + MEDIDAS.filter((m) => !ms.includes(m.id)).map((m) => `<option value="${m.id}">${esc(m.rotulo)}</option>`).join('');
     const multi = ms.length > 1;
     const sp = $<HTMLSelectElement>('relPercentual');
@@ -403,7 +408,7 @@ export function iniciarRelatorios(ctx: Contexto) {
   });
   function escreverPdf(w: Window | null, lista: { campos: string[]; colunas: string[]; grupos: { titulo: string[]; linhas: (string | number)[][]; profissionais: number; vinculos: number; horas: number; cortado: boolean }[]; total: number; gruposTotal: number } | null) {
     const r = st.res; if (!r) return;
-    const logo = (() => { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } })();
+    const logo = (() => { try { const l = localStorage.getItem(CHAVE_LOGO); return logoValido(l) ? l : ''; } catch { return ''; } })();
     // O PDF leva todas as linhas: desenha sem paginação, copia e volta à página atual.
     const pg = st.pagina; st.pagina = 0; desenharResultado(true);
     const tabela = $('relTabela').cloneNode(true) as HTMLElement;
@@ -441,7 +446,7 @@ export function iniciarRelatorios(ctx: Contexto) {
       .grupo-lista .sub-g{margin:0 0 4px;color:#4f6575;font-size:9px;page-break-after:avoid}
       table.lista th{background:#f3f7f6;color:#13334c;text-align:left;font-weight:bold}table.lista td,table.lista th{border:0;border-bottom:1px solid #e3ece9;padding:2px 5px}
       table.lista .n{text-align:right}</style></head><body>
-      <header>${logo ? `<img src="${logo}" alt="Logotipo">` : '<div class="logo-vazio">LOGOTIPO</div>'}<div><h1>${esc(titulo())}</h1><h2>Fundação Municipal de Saúde de Niterói · GTIR</h2></div></header>
+      <header>${logo ? `<img src="${esc(logo)}" alt="Logotipo">` : '<div class="logo-vazio">LOGOTIPO</div>'}<div><h1>${esc(titulo())}</h1><h2>Fundação Municipal de Saúde de Niterói · GTIR</h2></div></header>
       <p><b>${esc(med.rotulo)}</b>${st.op.percentual !== 'valor' ? ' (%)' : ''} · ${esc(st.contexto)}</p>
       ${tabela.outerHTML}
       <p class="nota"><b>Como é contado:</b> ${esc(med.regra)} ${r.sobreposicaoLinhas || r.sobreposicaoColunas ? 'Os totais são recontados; a soma das células pode ser maior que o total.' : ''}</p>
@@ -464,7 +469,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     const i = e.target as HTMLInputElement; const a = i.files?.[0]; i.value = ''; if (!a) return;
     if (a.size > 400 * 1024) { aviso('A imagem do logotipo deve ter no máximo 400 KB.'); return; }
     const fr = new FileReader();
-    fr.onload = () => { try { localStorage.setItem(CHAVE_LOGO, String(fr.result)); } catch { aviso('O navegador não deixou guardar o logotipo.'); } desenharLogo(); };
+    fr.onload = () => { if (!logoValido(String(fr.result))) { aviso('Escolha um arquivo de imagem (PNG, JPG, GIF, WEBP ou SVG).'); return; } try { localStorage.setItem(CHAVE_LOGO, String(fr.result)); } catch { aviso('O navegador não deixou guardar o logotipo.'); } desenharLogo(); };
     fr.readAsDataURL(a);
   });
   $('relLogoRemover').addEventListener('click', () => { try { localStorage.removeItem(CHAVE_LOGO); } catch { /* */ } desenharLogo(); });

@@ -448,7 +448,8 @@ function desenharRegional() {
 function avisoRegional(t: string) { $('regAviso').textContent = t; $('regAviso').classList.toggle('oculto', !t.trim()); }
 
 $('btnRegExportar').addEventListener('click', () => {
-  const q = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  // Texto que começa com = + - @ (ou tab/CR) vira fórmula ao abrir no Excel/LibreOffice: o apóstrofo força texto.
+  const q = (v: string) => { const t = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v; return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const csv = '\uFEFFCNES;Unidade;Regional;Sigla;Tipo\r\n' + estado.regional.map((u) => [u.cnes, u.unidade, u.regional, u.sigla, u.tipo ?? ''].map(q).join(';')).join('\r\n') + '\r\n';
   baixar(`regional_tab_${new Date().toISOString().slice(0, 10)}.csv`, new TextEncoder().encode(csv), 'text/csv;charset=utf-8');
 });

@@ -28,7 +28,7 @@ describe('cópia de segurança', () => {
       dados: {
         'cnesGestor.regional.v1': { lista: [{ cnes: '2275562', unidade: 'UBS X', regional: 'norte', sigla: 'UBX' }, { cnes: '' }] },
         'cnesGestor.regras.v1': { regras: [regra, { tipo: 'cbo', codigo: 'x' }] },
-        'cnesGestor.modelos.v1': [{ nome: 'M1', linhas: ['unidade'] }, { semNome: 1 }],
+        'cnesGestor.modelos.v1': [{ nome: 'M1', linhas: ['unidade'], colunas: [], filtros: {}, medida: 'profissionais' }, { semNome: 1 }, { nome: 'XSS', linhas: ['"><img src=x onerror=alert(1)>'], colunas: [], filtros: {}, medida: 'profissionais' }],
         'cnesGestor.logo.v1': 'javascript:alert(1)',
         'cnesGestor.rede.v1': { rede: CONFIG_PADRAO.rede },
       },
