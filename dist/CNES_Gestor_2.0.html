@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CNES Gestor 2.0</title>
+<meta name="claude:search" content="Ferramenta para analisar extratos de profissionais do CNES: importar o CSV do Elasticnes, ver equipes, unidades e profissionais, montar relatórios cruzados e resolver pendências de classificação. Painel com menu lateral, indicadores e tabelas.">
 <style>*{box-sizing:border-box}
 body{margin:0;background:#eef4f3;color:#173143;font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px}
 a{color:#176a86}a:hover{color:#13334c}
@@ -127,6 +128,19 @@ table.cruzada td.var{text-align:right;font-variant-numeric:tabular-nums}
 .lista-valores{max-height:50vh;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}
 .lista-valores label{display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0}
 .lista-valores small{color:#4f6575;margin-left:auto}
+/* Telas estreitas (celular): menu em uma faixa rolável no topo, controles acima do título. */
+@media (max-width:1100px){.barra-global{margin-bottom:0}}
+@media (max-width:700px){
+  .lateral{position:sticky;top:0;z-index:5;padding:10px 12px;gap:8px}
+  .marca{padding:0}.marca-icone{width:28px;height:28px}
+  .nav{flex-direction:row;overflow-x:auto;gap:4px;scrollbar-width:none;margin:0 -12px;padding:0 12px}
+  .nav button{flex:none;min-height:40px;padding:8px 10px}
+  .nav .breve,.rodape-lateral{display:none}
+  .barra-global{justify-content:stretch}.barra-global .controles{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .barra-global select{width:100%}
+  h1{font-size:24px}
+  dialog{padding:16px;width:100vw;max-width:100vw;max-height:94vh}
+}
 </style>
 </head>
 <body>
