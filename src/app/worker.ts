@@ -8,7 +8,7 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, list
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
-import { apagarTudo, compactar, descompactar, listarGuardados, sincronizar, type ExtratoGuardado } from './guardar';
+import { apagarTudo, compactar, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
 import { aplicarRegras, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
@@ -417,7 +417,9 @@ self.onmessage = async (e: MessageEvent) => {
       await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes) })), true, true);
       post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
     } else if (m.tipo === 'limpar') {
-      try { await apagarTudo(); } catch { /* nada guardado */ }
+      try { await apagarTudo(); } catch (err) {
+        if (ONDE_GUARDA !== 'neste navegador') { post({ tipo: 'erro', mensagem: `a base não foi apagada (${err instanceof Error ? err.message : String(err)})` }); return; }
+      }
       guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' });
     }
     else if (m.tipo === 'painel') {

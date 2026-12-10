@@ -1,0 +1,496 @@
+"""CNES Gestor online: servidor da equipe (Flask + SQLite), feito para o PythonAnywhere gratuito.
+
+O servidor só guarda e entrega. Todo o processamento continua no navegador de quem usa,
+porque o plano gratuito tem pouca CPU. O que fica aqui:
+  - os extratos importados, compactados (gzip), um arquivo por extrato em dados/;
+  - as configurações compartilhadas (regras da GTIR, Regional_TAB, recorte, logotipo, modelos);
+  - os usuários da equipe e um registro de acessos.
+
+Só quem entrou com usuário e senha vê qualquer coisa além da tela de login.
+Primeiro administrador:  python3 flask_app.py criar-admin <login> "<Nome>"
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from pathlib import Path
+from urllib.parse import unquote
+
+from flask import Flask, Response, abort, g, jsonify, request, send_file, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+PASTA = Path(__file__).resolve().parent
+DADOS = PASTA / 'dados'
+BANCO = PASTA / 'cnes_gestor.sqlite3'
+PAGINA = PASTA / 'index.html'
+# Limite do que os extratos podem ocupar. O plano gratuito tem 512 MB para tudo;
+# o resto fica para o código, o banco e folga. Passou disso, sai a competência mais antiga.
+LIMITE_BYTES = int(os.environ.get('CNES_LIMITE_MB', '400')) * 1024 * 1024
+MAX_ENVIO = 60 * 1024 * 1024
+CHAVES_CONFIG = {
+    'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
+    'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
+}
+RE_LOGIN = re.compile(r'^[a-z0-9._-]{3,40}$')
+RE_COMP = re.compile(r'^\d{4}-\d{2}$')
+TENTATIVAS_MAX, TENTATIVAS_JANELA = 8, 15 * 60  # por login ou por IP
+
+
+def agora() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def segredo() -> str:
+    arq = PASTA / 'segredo.txt'
+    if not arq.exists():
+        arq.write_text(secrets.token_hex(32))
+        os.chmod(arq, 0o600)
+    return arq.read_text().strip()
+
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=segredo(),
+    SESSION_COOKIE_NAME='cnes_sessao',
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=os.environ.get('CNES_DEV') != '1',
+    SESSION_COOKIE_SAMESITE='Lax',
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=MAX_ENVIO,
+)
+
+# ---------------------------------------------------------------- banco
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS usuarios (
+  id INTEGER PRIMARY KEY, login TEXT UNIQUE NOT NULL, nome TEXT NOT NULL, hash TEXT NOT NULL,
+  admin INTEGER NOT NULL DEFAULT 0, ativo INTEGER NOT NULL DEFAULT 1, trocar_senha INTEGER NOT NULL DEFAULT 1,
+  versao INTEGER NOT NULL DEFAULT 1, criado_em TEXT NOT NULL, ultimo_acesso TEXT);
+CREATE TABLE IF NOT EXISTS extratos (
+  id TEXT PRIMARY KEY, nome TEXT NOT NULL, caminho TEXT NOT NULL, competencias TEXT NOT NULL,
+  comp_max TEXT NOT NULL, tamanho_original INTEGER NOT NULL, tamanho INTEGER NOT NULL,
+  arquivo TEXT NOT NULL, importado_em TEXT NOT NULL, enviado_por TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS config (
+  chave TEXT PRIMARY KEY, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL, por TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tentativas (chave TEXT NOT NULL, quando REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT);
+"""
+
+
+def db() -> sqlite3.Connection:
+    if 'db' not in g:
+        g.db = sqlite3.connect(BANCO, timeout=20)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute('PRAGMA foreign_keys=ON')
+    return g.db
+
+
+@app.teardown_appcontext
+def fechar(_exc):
+    c = g.pop('db', None)
+    if c is not None:
+        c.close()
+
+
+def iniciar_banco() -> None:
+    DADOS.mkdir(exist_ok=True)
+    with sqlite3.connect(BANCO) as c:
+        c.executescript(ESQUEMA)
+
+
+def registrar(acao: str, detalhe: str = '', login: str | None = None) -> None:
+    db().execute('INSERT INTO registro VALUES (?,?,?,?)', (agora(), login or (g.get('usuario') or {}).get('login'), acao, detalhe[:500]))
+    # o registro guarda só os últimos 180 dias
+    db().execute("DELETE FROM registro WHERE quando < ?", ((datetime.now(timezone.utc) - timedelta(days=180)).isoformat(),))
+    db().commit()
+
+
+iniciar_banco()
+
+# ---------------------------------------------------------------- segurança
+
+
+@app.after_request
+def cabecalhos(r: Response) -> Response:
+    r.headers['X-Content-Type-Options'] = 'nosniff'
+    r.headers['Referrer-Policy'] = 'no-referrer'
+    r.headers['X-Frame-Options'] = 'DENY'
+    r.headers['Strict-Transport-Security'] = 'max-age=31536000'
+    r.headers['Content-Security-Policy'] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; "
+        "frame-src 'self' blob:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    if request.path.startswith('/api/'):
+        r.headers['Cache-Control'] = 'no-store'
+    return r
+
+
+@app.before_request
+def carregar_usuario():
+    g.usuario = None
+    uid = session.get('uid')
+    if uid:
+        u = db().execute('SELECT * FROM usuarios WHERE id=?', (uid,)).fetchone()
+        if u and u['ativo'] and u['versao'] == session.get('v'):
+            g.usuario = dict(u)
+        else:
+            session.clear()
+    # Proteção contra CSRF: toda escrita precisa do cabeçalho que só a própria página envia.
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.headers.get('X-CNES') != '1':
+        abort(403)
+
+
+def exige_login(f):
+    @wraps(f)
+    def w(*a, **k):
+        if not g.usuario:
+            return jsonify(erro='Entre com seu usuário e senha.'), 401
+        if g.usuario['trocar_senha'] and f.__name__ not in ('trocar_senha', 'eu', 'sair'):
+            return jsonify(erro='Troque a senha provisória antes de continuar.', trocarSenha=True), 403
+        return f(*a, **k)
+    return w
+
+
+def exige_admin(f):
+    @wraps(f)
+    @exige_login
+    def w(*a, **k):
+        if not g.usuario['admin']:
+            return jsonify(erro='Só um administrador pode fazer isso.'), 403
+        return f(*a, **k)
+    return w
+
+
+def senha_valida(s: str) -> str | None:
+    if len(s) < 10:
+        return 'A senha precisa ter pelo menos 10 caracteres.'
+    if s.lower() == s or s.upper() == s or not any(ch.isdigit() for ch in s):
+        return 'Use letras maiúsculas, minúsculas e pelo menos um número.'
+    return None
+
+
+def bloqueado(chaves: list[str]) -> bool:
+    limite = time.time() - TENTATIVAS_JANELA
+    db().execute('DELETE FROM tentativas WHERE quando < ?', (limite,))
+    return any(db().execute('SELECT COUNT(*) FROM tentativas WHERE chave=?', (k,)).fetchone()[0] >= TENTATIVAS_MAX for k in chaves)
+
+
+def ip() -> str:
+    return request.headers.get('X-Real-IP') or request.remote_addr or '?'
+
+
+def publico(u) -> dict:
+    return {'login': u['login'], 'nome': u['nome'], 'admin': bool(u['admin']), 'ativo': bool(u['ativo']),
+            'trocarSenha': bool(u['trocar_senha']), 'criadoEm': u['criado_em'], 'ultimoAcesso': u['ultimo_acesso']}
+
+# ---------------------------------------------------------------- página
+
+
+@app.get('/')
+def pagina():
+    if not PAGINA.exists():
+        return 'Falta enviar o index.html para a pasta do servidor.', 500
+    r = send_file(PAGINA, mimetype='text/html', max_age=0)
+    r.headers['Cache-Control'] = 'no-cache'
+    return r
+
+# ---------------------------------------------------------------- login
+
+
+@app.post('/api/entrar')
+def entrar():
+    d = request.get_json(silent=True) or {}
+    login = str(d.get('login', '')).strip().lower()
+    senha = str(d.get('senha', ''))
+    chaves = ['u:' + login, 'ip:' + ip()]
+    if bloqueado(chaves):
+        return jsonify(erro='Muitas tentativas. Espere 15 minutos e tente de novo.'), 429
+    u = db().execute('SELECT * FROM usuarios WHERE login=?', (login,)).fetchone()
+    if not u or not u['ativo'] or not check_password_hash(u['hash'], senha):
+        for k in chaves:
+            db().execute('INSERT INTO tentativas VALUES (?,?)', (k, time.time()))
+        db().commit()
+        registrar('login recusado', ip(), login=login[:40])
+        return jsonify(erro='Usuário ou senha incorretos.'), 401
+    db().execute("DELETE FROM tentativas WHERE chave=?", ('u:' + login,))
+    db().execute('UPDATE usuarios SET ultimo_acesso=? WHERE id=?', (agora(), u['id']))
+    db().commit()
+    session.clear()
+    session.permanent = True
+    session['uid'], session['v'] = u['id'], u['versao']
+    registrar('entrou', ip(), login=login)
+    return jsonify(usuario=publico(u))
+
+
+@app.post('/api/sair')
+def sair():
+    if g.usuario:
+        registrar('saiu')
+    session.clear()
+    return jsonify(ok=True)
+
+
+@app.get('/api/eu')
+def eu():
+    if not g.usuario:
+        return jsonify(usuario=None)
+    return jsonify(usuario=publico(g.usuario), limiteBytes=LIMITE_BYTES)
+
+
+@app.post('/api/senha')
+@exige_login
+def trocar_senha():
+    d = request.get_json(silent=True) or {}
+    if not check_password_hash(g.usuario['hash'], str(d.get('atual', ''))):
+        return jsonify(erro='A senha atual não confere.'), 400
+    nova = str(d.get('nova', ''))
+    if (e := senha_valida(nova)):
+        return jsonify(erro=e), 400
+    v = g.usuario['versao'] + 1
+    db().execute('UPDATE usuarios SET hash=?, trocar_senha=0, versao=? WHERE id=?', (generate_password_hash(nova), v, g.usuario['id']))
+    db().commit()
+    session['v'] = v  # as outras sessões abertas deste usuário caem
+    registrar('trocou a senha')
+    return jsonify(ok=True)
+
+# ---------------------------------------------------------------- equipe (administrador)
+
+
+@app.get('/api/usuarios')
+@exige_admin
+def usuarios():
+    return jsonify(usuarios=[publico(u) for u in db().execute('SELECT * FROM usuarios ORDER BY nome')])
+
+
+def senha_provisoria() -> str:
+    while True:
+        s = secrets.token_urlsafe(9)
+        if not senha_valida(s):
+            return s
+
+
+@app.post('/api/usuarios')
+@exige_admin
+def criar_usuario():
+    d = request.get_json(silent=True) or {}
+    login, nome = str(d.get('login', '')).strip().lower(), str(d.get('nome', '')).strip()[:80]
+    if not RE_LOGIN.match(login) or not nome:
+        return jsonify(erro='Informe nome e um usuário de 3 a 40 letras minúsculas, números, ponto ou hífen.'), 400
+    if db().execute('SELECT 1 FROM usuarios WHERE login=?', (login,)).fetchone():
+        return jsonify(erro='Já existe esse usuário.'), 400
+    prov = senha_provisoria()
+    db().execute('INSERT INTO usuarios (login,nome,hash,admin,criado_em) VALUES (?,?,?,?,?)',
+                 (login, nome, generate_password_hash(prov), 1 if d.get('admin') else 0, agora()))
+    db().commit()
+    registrar('criou usuário', login)
+    return jsonify(senhaProvisoria=prov)
+
+
+@app.post('/api/usuarios/<login>')
+@exige_admin
+def alterar_usuario(login: str):
+    u = db().execute('SELECT * FROM usuarios WHERE login=?', (login,)).fetchone()
+    if not u:
+        abort(404)
+    d = request.get_json(silent=True) or {}
+    acao = d.get('acao')
+    if u['id'] == g.usuario['id'] and acao in ('desativar', 'tirarAdmin'):
+        return jsonify(erro='Você não pode fazer isso com o próprio usuário.'), 400
+    resp: dict = {'ok': True}
+    if acao == 'novaSenha':
+        prov = senha_provisoria()
+        db().execute('UPDATE usuarios SET hash=?, trocar_senha=1, versao=versao+1 WHERE id=?', (generate_password_hash(prov), u['id']))
+        resp['senhaProvisoria'] = prov
+    elif acao in ('desativar', 'ativar'):
+        db().execute('UPDATE usuarios SET ativo=?, versao=versao+1 WHERE id=?', (1 if acao == 'ativar' else 0, u['id']))
+    elif acao in ('tornarAdmin', 'tirarAdmin'):
+        db().execute('UPDATE usuarios SET admin=? WHERE id=?', (1 if acao == 'tornarAdmin' else 0, u['id']))
+    else:
+        abort(400)
+    db().commit()
+    registrar(acao, login)
+    return jsonify(resp)
+
+
+@app.get('/api/registro')
+@exige_admin
+def ver_registro():
+    rs = db().execute('SELECT * FROM registro ORDER BY quando DESC LIMIT 300').fetchall()
+    return jsonify(registro=[dict(r) for r in rs])
+
+# ---------------------------------------------------------------- configurações compartilhadas
+
+
+@app.get('/api/config')
+@exige_login
+def ler_config():
+    rs = db().execute('SELECT * FROM config').fetchall()
+    return jsonify(config={r['chave']: {'valor': r['valor'], 'atualizadoEm': r['atualizado_em'], 'por': r['por']} for r in rs})
+
+
+@app.put('/api/config/<chave>')
+@exige_login
+def gravar_config(chave: str):
+    if chave not in CHAVES_CONFIG:
+        abort(404)
+    d = request.get_json(silent=True) or {}
+    valor = d.get('valor')
+    if valor is None:
+        db().execute('DELETE FROM config WHERE chave=?', (chave,))
+    else:
+        if not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024:
+            return jsonify(erro='Valor inválido.'), 400
+        db().execute('INSERT OR REPLACE INTO config VALUES (?,?,?,?)', (chave, valor, agora(), g.usuario['login']))
+    db().commit()
+    if not chave.endswith('backup.v1'):
+        registrar('alterou configuração', chave)
+    return jsonify(ok=True)
+
+# ---------------------------------------------------------------- extratos
+
+
+def meta(r) -> dict:
+    return {'id': r['id'], 'nome': r['nome'], 'caminho': r['caminho'], 'competencias': json.loads(r['competencias']),
+            'tamanhoOriginal': r['tamanho_original'], 'tamanho': r['tamanho'], 'importadoEm': r['importado_em'],
+            'enviadoPor': r['enviado_por'], 'versao': r['arquivo']}
+
+
+def apagar_extrato(r) -> None:
+    db().execute('DELETE FROM extratos WHERE id=?', (r['id'],))
+    if not db().execute('SELECT 1 FROM extratos WHERE arquivo=?', (r['arquivo'],)).fetchone():
+        (DADOS / r['arquivo']).unlink(missing_ok=True)
+
+
+def manter_no_limite() -> list[str]:
+    """Apaga as competências mais antigas até o total caber no limite. Nunca apaga a mais recente."""
+    saiu: list[str] = []
+    while True:
+        total = db().execute('SELECT COALESCE(SUM(tamanho),0) FROM extratos').fetchone()[0]
+        comps = [r[0] for r in db().execute('SELECT DISTINCT comp_max FROM extratos ORDER BY comp_max')]
+        if total <= LIMITE_BYTES or len(comps) <= 1:
+            break
+        for r in db().execute('SELECT * FROM extratos WHERE comp_max=?', (comps[0],)).fetchall():
+            apagar_extrato(r)
+        saiu.append(comps[0])
+    db().commit()
+    return saiu
+
+
+@app.get('/api/extratos')
+@exige_login
+def listar_extratos():
+    rs = db().execute('SELECT * FROM extratos ORDER BY caminho').fetchall()
+    total = sum(r['tamanho'] for r in rs)
+    return jsonify(extratos=[meta(r) for r in rs], totalBytes=total, limiteBytes=LIMITE_BYTES)
+
+
+@app.get('/api/extratos/<path:id_>/dados')
+@exige_login
+def baixar_extrato(id_: str):
+    r = db().execute('SELECT * FROM extratos WHERE id=?', (id_,)).fetchone()
+    if not r:
+        abort(404)
+    registrar('baixou extrato', r['nome'] + ' ' + r['competencias'])
+    return send_file(DADOS / r['arquivo'], mimetype='application/octet-stream', max_age=0)
+
+
+@app.post('/api/extratos')
+@exige_login
+def enviar_extrato():
+    try:
+        m = json.loads(unquote(request.headers.get('X-CNES-Meta', '')))
+        id_, nome, caminho = str(m['id'])[:600], str(m['nome'])[:200], str(m['caminho'])[:400]
+        comps = [str(c) for c in m['competencias']]
+        tam_orig = int(m['tamanhoOriginal'])
+    except (ValueError, KeyError, TypeError):
+        return jsonify(erro='Dados do extrato incompletos.'), 400
+    if not all(RE_COMP.match(c) for c in comps):
+        return jsonify(erro='Competência inválida.'), 400
+    corpo = request.get_data(cache=False)
+    if corpo[:2] != b'\x1f\x8b':
+        return jsonify(erro='O extrato precisa chegar compactado (gzip).'), 400
+    try:  # confere que o gzip está inteiro, sem descompactar tudo na memória de uma vez
+        with gzip.GzipFile(fileobj=io.BytesIO(corpo)) as z:
+            while z.read(1 << 20):
+                pass
+    except (OSError, EOFError):
+        return jsonify(erro='Arquivo compactado corrompido.'), 400
+    arquivo = hashlib.sha256(corpo).hexdigest() + '.gz'
+    destino = DADOS / arquivo
+    if not destino.exists():
+        tmp = destino.with_suffix('.tmp')
+        tmp.write_bytes(corpo)
+        tmp.replace(destino)
+    antigo = db().execute('SELECT * FROM extratos WHERE id=?', (id_,)).fetchone()
+    if antigo:
+        apagar_extrato(antigo)
+    db().execute('INSERT INTO extratos VALUES (?,?,?,?,?,?,?,?,?,?)',
+                 (id_, nome, caminho, json.dumps(comps), max(comps, default='0000-00'), tam_orig, len(corpo), arquivo, agora(), g.usuario['login']))
+    db().commit()
+    registrar('enviou extrato', f'{nome} {",".join(comps)}')
+    return jsonify(ok=True, versao=arquivo, removidas=manter_no_limite())
+
+
+@app.delete('/api/extratos/<path:id_>')
+@exige_login
+def excluir_extrato(id_: str):
+    r = db().execute('SELECT * FROM extratos WHERE id=?', (id_,)).fetchone()
+    if r:
+        apagar_extrato(r)
+        db().commit()
+        registrar('apagou extrato', r['nome'] + ' ' + r['competencias'])
+    return jsonify(ok=True)
+
+
+@app.delete('/api/extratos')
+@exige_admin
+def excluir_todos():
+    for r in db().execute('SELECT * FROM extratos').fetchall():
+        apagar_extrato(r)
+    db().commit()
+    registrar('apagou toda a base')
+    return jsonify(ok=True)
+
+
+@app.errorhandler(413)
+def grande_demais(_e):
+    return jsonify(erro='Arquivo grande demais para o servidor.'), 413
+
+# ---------------------------------------------------------------- linha de comando
+
+
+def criar_admin(login: str, nome: str) -> None:
+    import getpass
+    login = login.strip().lower()
+    if not RE_LOGIN.match(login):
+        sys.exit('Usuário inválido: use 3 a 40 letras minúsculas, números, ponto ou hífen.')
+    senha = getpass.getpass('Senha (mín. 10 caracteres, maiúsculas, minúsculas e número): ')
+    if (e := senha_valida(senha)):
+        sys.exit(e)
+    if senha != getpass.getpass('Repita a senha: '):
+        sys.exit('As senhas não conferem.')
+    with sqlite3.connect(BANCO) as c:
+        c.execute('INSERT OR REPLACE INTO usuarios (login,nome,hash,admin,ativo,trocar_senha,criado_em) VALUES (?,?,?,1,1,0,?)',
+                  (login, nome, generate_password_hash(senha), agora()))
+    print(f'Administrador {login} criado.')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) >= 4 and sys.argv[1] == 'criar-admin':
+        criar_admin(sys.argv[2], ' '.join(sys.argv[3:]))
+    elif len(sys.argv) >= 2 and sys.argv[1] == 'rodar':  # só para testar no próprio computador
+        os.environ['CNES_DEV'] = '1'
+        app.config['SESSION_COOKIE_SECURE'] = False
+        app.run(port=5000)
+    else:
+        print(__doc__)
