@@ -81,3 +81,13 @@ describe('processamento', () => {
     expect(r.linhas[0].cheq).toBe('ESF 40h');
   });
 });
+
+describe('competência no nome da pasta', async () => {
+  const { competenciaDoNome } = await import('../src/core/normalizar');
+  it.each([
+    ['ElaticCNES/2026/SET26/CNES - EXTRATO PROFISSIONAIS SUS.csv', '2026-09'],
+    ['ElaticCNES/2026/OUT26/CNES - EXTRATO PROFISSIONAIS SUS.csv', '2026-10'],
+    ['extrato_2026-09.csv', '2026-09'], ['set2026/a.csv', '2026-09'], ['09_2026/a.csv', '2026-09'], ['202611.csv', '2026-11'],
+    ['CNES - EXTRATO PROFISSIONAIS SUS.csv', ''], ['ElaticCNES/2026/a.csv', ''],
+  ])('%s → %s', (nome, esperado) => expect(competenciaDoNome(nome)).toBe(esperado));
+});

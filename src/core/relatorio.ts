@@ -12,7 +12,7 @@ import type { Linha } from './processar';
 
 export type CampoId =
   | 'comp' | 'municipio' | 'regional' | 'rede' | 'unidade' | 'cnes' | 'tipoUnidade' | 'natureza'
-  | 'tipoEquipe' | 'situacao' | 'equipe' | 'categoria' | 'cbo' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
+  | 'tipoEquipe' | 'situacao' | 'equipe' | 'categoria' | 'cbo' | 'cboCodigo' | 'cboDescricao' | 'cboFamilia' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
 
 export interface Campo { id: CampoId; rotulo: string; grupo: string }
 
@@ -29,7 +29,10 @@ export const CAMPOS: Campo[] = [
   { id: 'situacao', rotulo: 'Situação da equipe', grupo: 'Equipe' },
   { id: 'equipe', rotulo: 'Equipe', grupo: 'Equipe' },
   { id: 'categoria', rotulo: 'Categoria', grupo: 'Profissional' },
-  { id: 'cbo', rotulo: 'CBO', grupo: 'Profissional' },
+  { id: 'cbo', rotulo: 'CBO (código e descrição)', grupo: 'Profissional' },
+  { id: 'cboCodigo', rotulo: 'Código CBO', grupo: 'Profissional' },
+  { id: 'cboDescricao', rotulo: 'Descrição CBO', grupo: 'Profissional' },
+  { id: 'cboFamilia', rotulo: 'Família CBO (4 dígitos)', grupo: 'Profissional' },
   { id: 'vinculo', rotulo: 'Vínculo', grupo: 'Profissional' },
   { id: 'vinculoCnes', rotulo: 'Vínculo (texto do CNES)', grupo: 'Profissional' },
   { id: 'faixaCh', rotulo: 'Faixa de carga horária', grupo: 'Profissional' },
@@ -63,6 +66,9 @@ function calcularValor(l: Linha, c: CampoId): string {
     case 'equipe': return l.chaveEquipe ? `${l.equipe} · INE ${l.ine || '—'}` : 'Sem equipe';
     case 'categoria': return ROTULO_CAT[l.cat] ?? l.cat;
     case 'cbo': return l.codCbo ? `${l.codCbo} ${l.descCbo}`.trim() : '(sem CBO)';
+    case 'cboCodigo': return l.codCbo || '(sem CBO)';
+    case 'cboDescricao': return l.descCbo || (l.codCbo ? '(sem descrição)' : '(sem CBO)');
+    case 'cboFamilia': return l.codCbo ? l.codCbo.slice(0, 4) : '(sem CBO)';
     case 'vinculo': return l.vin;
     case 'vinculoCnes': return l.vinRaw || '(vazio)';
     case 'faixaCh': return faixaCh(l.ch);
@@ -148,7 +154,12 @@ export interface Definicao {
   colunas: CampoId[];
   filtros: Partial<Record<CampoId, string[]>>;
   medida: MedidaId;
+  /** Medidas mostradas ao lado da principal, em subcolunas (ex.: profissionais e carga horária). */
+  outrasMedidas?: MedidaId[];
 }
+
+/** Todas as medidas da definição, a principal primeiro, sem repetição. */
+export const medidasDe = (def: Definicao): MedidaId[] => [...new Set([def.medida, ...(def.outrasMedidas ?? [])])];
 
 export interface Resultado {
   linhas: string[][];          // chave de cada linha (um valor por campo de linha)
@@ -302,6 +313,76 @@ export function detalhar(ls: Linha[], def: Definicao, rede: (l: Linha) => boolea
   return { colunas: ['Competência', 'Profissional', 'CNS', 'Unidade', 'Categoria', 'CBO', 'Vínculo', 'Equipe', 'INE', 'Carga (h)'], linhas, valor, explicacao: `${linhas.length} registros do CNES.`, temNomes: true };
 }
 
+export interface GrupoNominal {
+  /** Valores dos campos de linha da tabela (o título do grupo). */
+  titulo: string[];
+  linhas: (string | number)[][];
+  profissionais: number;
+  vinculos: number;
+  horas: number;
+}
+export interface ListaNominal {
+  /** Rótulos dos campos de linha (os títulos dos grupos). */
+  campos: string[];
+  /** Colunas dentro de cada grupo. */
+  colunas: string[];
+  grupos: GrupoNominal[];
+  vinculos: number;
+}
+
+/**
+ * Lista nominal de quem forma a tabela, agrupada pelos campos das linhas do relatório.
+ * Um vínculo por linha (o mesmo vínculo em duas equipes aparece uma vez), em ordem de nome.
+ * Colunas que só repetiriam o título do grupo, ou um campo da tabela, ficam de fora.
+ */
+export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => boolean): ListaNominal {
+  const sel = filtrar(ls, def, rede);
+  const grupoDims = def.linhas;
+  const colDims = def.colunas.filter((c) => !grupoDims.includes(c));
+  const dims = [...grupoDims, ...colDims];
+  const variasComps = new Set(sel.map((l) => l.comp)).size > 1;
+  const temCbo = dims.some((c) => c === 'cbo' || c === 'cboDescricao');
+  const g = new Map<string, Linha>();
+  const equipes = new Map<string, Set<string>>();
+  for (const l of sel) {
+    const r = rede(l);
+    const k = chaveVinc(l) + SEP + dims.map((c) => valorCampo(l, c, r)).join(SEP);
+    if (!g.has(k)) { g.set(k, l); equipes.set(k, new Set()); }
+    if (l.equipe) equipes.get(k)!.add(l.equipe);
+  }
+  const uni = (l: Linha) => (l.sigla !== AC ? l.sigla : l.nome);
+  const fixas: [string, boolean, (l: Linha, k: string) => string | number][] = [
+    ['Competência', variasComps && !dims.includes('comp'), (l) => competenciaExibicao(l.comp)],
+    ['Profissional', true, (l) => l.prof], ['CNS', true, (l) => l.cns],
+    ['Unidade', !dims.includes('unidade') && !dims.includes('cnes'), uni],
+    ['CBO', !temCbo, (l) => `${l.codCbo} ${l.descCbo}`.trim()],
+    ['Vínculo', !dims.includes('vinculo'), (l) => l.vin],
+    ['Equipes', !dims.includes('equipe'), (_, k) => [...equipes.get(k)!].join(' | ')],
+    ['Carga (h)', true, (l) => l.ch],
+  ];
+  const usadas = fixas.filter(([, usar]) => usar);
+  const grupos = new Map<string, { titulo: string[]; itens: { cols: string[]; l: Linha; k: string }[] }>();
+  for (const [k, l] of g) {
+    const r = rede(l);
+    const titulo = grupoDims.map((c) => valorCampo(l, c, r));
+    const tk = titulo.join(SEP);
+    if (!grupos.has(tk)) grupos.set(tk, { titulo, itens: [] });
+    grupos.get(tk)!.itens.push({ cols: colDims.map((c) => valorCampo(l, c, r)), l, k });
+  }
+  const ordGrupo = (a: string[], b: string[]) => { for (let i = 0; i < grupoDims.length; i++) { const d = ordemValor(grupoDims[i])(a[i], b[i]); if (d) return d; } return 0; };
+  const lista = [...grupos.values()].sort((a, b) => ordGrupo(a.titulo, b.titulo)).map(({ titulo, itens }) => {
+    itens.sort((a, b) => { for (let i = 0; i < colDims.length; i++) { const d = ordemValor(colDims[i])(a.cols[i], b.cols[i]); if (d) return d; } return COLL.compare(a.l.prof, b.l.prof); });
+    return {
+      titulo,
+      linhas: itens.map(({ cols, l, k }) => [...cols, ...usadas.map(([, , f]) => f(l, k))]),
+      profissionais: new Set(itens.map(({ l }) => chaveProf(l))).size,
+      vinculos: itens.length,
+      horas: itens.reduce((s, { l }) => s + l.ch, 0),
+    };
+  });
+  return { campos: grupoDims.map((c) => ROTULO_CAMPO[c]), colunas: [...colDims.map((c) => ROTULO_CAMPO[c]), ...usadas.map(([n]) => n)], grupos: lista, vinculos: g.size };
+}
+
 // ---------- modelos prontos ----------
 
 export interface Modelo extends Definicao { id: string; nome: string; grupo: string; escopo?: 'rede' | 'alvo_estadual' | 'estadual'; descricao: string }
@@ -329,3 +410,53 @@ export const MODELOS_PRONTOS: Modelo[] = [
 
 /** Calcula de antemão as chaves de todas as linhas, para o primeiro relatório já sair rápido. */
 export function aquecer(ls: Linha[]) { for (const l of ls) ids(l); }
+
+
+// ---------- várias medidas na mesma tabela ----------
+
+export interface Combinado {
+  /** Tabela com uma subcoluna por medida em cada coluna, e um grupo "Total" com uma subcoluna por medida. */
+  r: Resultado;
+  /** Para cada coluna de r: a medida e a coluna de origem (-1 = total da linha). */
+  medidaCol: MedidaId[];
+  origemCol: number[];
+}
+
+/**
+ * Junta os resultados de várias medidas sobre a mesma base e a mesma montagem.
+ * Cada medida é calculada pela sua própria regra: nada é somado entre medidas.
+ */
+export function combinar(rs: Resultado[], medidas: MedidaId[], comTotal: boolean): Combinado {
+  const base = rs[0];
+  const K = Math.max(1, base.colunas.length ? base.colunas[0].length : 0);
+  const rot = (m: MedidaId) => MEDIDAS.find((x) => x.id === m)!.rotulo;
+  const chave = (v: string[]) => v.join(SEP);
+  const idxL = rs.map((r) => new Map(r.linhas.map((l, i) => [chave(l), i])));
+  const idxC = rs.map((r) => new Map(r.colunas.map((c, j) => [chave(c), j])));
+  const colunas: string[][] = [], medidaCol: MedidaId[] = [], origemCol: number[] = [];
+  const temCols = base.colunas.length > 0 && base.colunas[0].length > 0;
+  if (temCols) base.colunas.forEach((c, j) => medidas.forEach((m) => { colunas.push([...c, rot(m)]); medidaCol.push(m); origemCol.push(j); }));
+  if (comTotal || !temCols) medidas.forEach((m) => { colunas.push(temCols ? ['Total', ...Array(K - 1).fill(''), rot(m)] : [rot(m)]); medidaCol.push(m); origemCol.push(-1); });
+  const valor = (k: number, i: number, j: number) => {
+    const r = rs[k];
+    const ii = idxL[k].get(chave(base.linhas[i]));
+    if (ii === undefined) return null;
+    if (j < 0) return r.totLinha[ii];
+    const jj = idxC[k].get(chave(base.colunas[j]));
+    return jj === undefined ? null : r.valores[ii][jj];
+  };
+  const valores = base.linhas.map((_, i) => colunas.map((_, c) => valor(medidas.indexOf(medidaCol[c]), i, origemCol[c])));
+  const totColuna = colunas.map((_, c) => {
+    const k = medidas.indexOf(medidaCol[c]), j = origemCol[c];
+    if (j < 0) return rs[k].total;
+    const jj = idxC[k].get(chave(base.colunas[j]));
+    return jj === undefined ? 0 : rs[k].totColuna[jj];
+  });
+  return {
+    r: {
+      ...base, colunas, valores, totColuna,
+      sobreposicaoLinhas: rs.some((r) => r.sobreposicaoLinhas), sobreposicaoColunas: rs.some((r) => r.sobreposicaoColunas),
+    },
+    medidaCol, origemCol,
+  };
+}

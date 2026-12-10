@@ -3,13 +3,18 @@
 import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
-import { aquecer, CAMPOS, cruzar, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
+import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
-import { competenciaExibicao, norm } from '../core/normalizar';
+import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
+import { apagarTudo, compactar, descompactar, listarGuardados, sincronizar, type ExtratoGuardado } from './guardar';
+import { aplicarRegras, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
+let regional: Config['regional'] = CONFIG_PADRAO.regional;
+let regras: Regra[] = [];
+const montarCfg = (rs: Regra[]) => aplicarRegras({ ...CONFIG_PADRAO, regional }, rs);
 let cabBase: string[] = [];
 let nomesArquivos: string[] = [];
 let todasBase: string[][] = [];
@@ -29,10 +34,10 @@ const GRUPOS: [string, string[]][] = [
   ['Gestão', ['gestao']],
 ];
 
-async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<string[][]> {
+async function lerCsv(bytes: Uint8Array, onLinhas: (n: number) => void): Promise<string[][]> {
   // Sempre UTF-8 (com ou sem BOM): o extrato do Elasticnes vem assim.
   // A v28 lia como Latin-1 e estragava os acentos.
-  let texto = new TextDecoder('utf-8').decode(await arquivo.arrayBuffer());
+  let texto = new TextDecoder('utf-8').decode(bytes);
   if (texto.charCodeAt(0) === 0xfeff) texto = texto.slice(1);
   const out: string[][] = [];
   await new Promise<void>((ok, erro) => {
@@ -46,27 +51,51 @@ async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<str
   return out;
 }
 
-async function carregar(arquivos: File[]) {
+interface Fonte { nome: string; caminho: string; tamanho: number; bytes: () => Promise<Uint8Array>; guardado?: ExtratoGuardado }
+interface Lido { id: string; nome: string; caminho: string; guardado?: ExtratoGuardado; bruto?: Uint8Array; cab: string[]; linhas: string[][]; competencias: string[]; semCompetencia: number; competenciaNome: string }
+/** Arquivos que formam a base atual. Uma importação nova se soma a eles. */
+let guardados: Lido[] = [];
+
+async function carregar(arquivos: Fonte[], substituir = false, restaurado = false) {
   const t0 = performance.now();
-  const totalBytes = arquivos.reduce((s, a) => s + a.size, 0);
-  const lidos: { nome: string; cab: string[]; linhas: string[][] }[] = [];
+  const totalBytes = arquivos.reduce((s, a) => s + a.tamanho, 0);
+  const novos: Lido[] = [];
   let bytesAntes = 0;
   for (const a of arquivos) {
-    const aoa = await lerCsv(a, (n) => passo('leitura', bytesAntes + Math.min(a.size, (n / 100000) * a.size), totalBytes));
-    bytesAntes += a.size;
+    const bruto = await a.bytes();
+    const aoa = await lerCsv(bruto, (n) => passo('leitura', bytesAntes + Math.min(a.tamanho, (n / 100000) * a.tamanho), totalBytes));
+    bytesAntes += a.tamanho;
     passo('leitura', bytesAntes, totalBytes);
-    lidos.push({ nome: a.name, cab: aoa[0] ?? [], linhas: aoa.slice(1) });
+    const cab = aoa[0] ?? [], ls = aoa.slice(1);
+    // Competência de dentro do arquivo (dt_comp), que é a que vale; a do nome da pasta só confere.
+    const h = cab.map(norm);
+    const iComp = h.indexOf('dt_comp'), iAno = h.indexOf('dt_ano');
+    const comps = new Map<string, number>();
+    for (const r of ls) { const c = competencia(iComp >= 0 ? r[iComp] : '', iAno >= 0 ? r[iAno] : ''); comps.set(c, (comps.get(c) ?? 0) + 1); }
+    const caminho = a.caminho;
+    const competencias = [...comps.keys()].filter(Boolean).sort();
+    novos.push({ id: `${caminho}|${competencias.join(',')}`, nome: a.nome, caminho, guardado: a.guardado, bruto: a.guardado ? undefined : bruto, cab, linhas: ls, competencias, semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(caminho) });
   }
   const tLeitura = performance.now() - t0;
+
+  // A importação se soma à base. Uma competência que já estava na base é trocada pela do arquivo novo.
+  const compsNovas = new Set(novos.flatMap((f) => f.competencias));
+  const anteriores = substituir ? [] : guardados;
+  const trocados = anteriores.filter((f) => f.competencias.some((c) => compsNovas.has(c)));
+  const mantidos = anteriores.filter((f) => !trocados.includes(f));
+  const substituidas = [...new Set(trocados.flatMap((f) => f.competencias).filter((c) => compsNovas.has(c)))].sort();
+  // Competências de um arquivo trocado que não vieram no arquivo novo saem junto: avisar.
+  const perdidas = [...new Set(trocados.flatMap((f) => f.competencias).filter((c) => !compsNovas.has(c)))].sort();
+  guardados = [...mantidos, ...novos];
 
   // União das colunas por nome normalizado e marcação de duplicatas por arquivo.
   passo('deduplicação', 0, 1);
   const cab: string[] = [];
   const pos = new Map<string, number>();
-  for (const f of lidos) for (const h of f.cab) { const k = norm(h); if (k && !pos.has(k)) { pos.set(k, cab.length); cab.push(h); } }
+  for (const f of guardados) for (const h of f.cab) { const k = norm(h); if (k && !pos.has(k)) { pos.set(k, cab.length); cab.push(h); } }
   const vistas = new Set<string>();
   const todas: string[][] = [];
-  const resumoArquivos = lidos.map((f) => {
+  const resumoArquivos = guardados.map((f) => {
     const mapa = f.cab.map((h) => pos.get(norm(h)));
     let dup = 0;
     for (const r of f.linhas) {
@@ -76,13 +105,18 @@ async function carregar(arquivos: File[]) {
       if (vistas.has(k)) { dup++; continue; }
       vistas.add(k); todas.push(nova);
     }
-    return { nome: f.nome, linhas: f.linhas.length, duplicadas: dup };
+    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: !restaurado && novos.includes(f) };
   });
+  // Mesma competência em dois arquivos diferentes (ex.: o mesmo mês baixado em dias diferentes):
+  // as linhas que mudaram entre um download e outro seriam contadas duas vezes.
+  const porComp = new Map<string, string[]>();
+  for (const a of resumoArquivos) if (a.duplicadas < a.linhas) for (const c of a.competencias) porComp.set(c, [...(porComp.get(c) ?? []), a.caminho]);
+  const repetidas = [...porComp].filter(([, fs]) => fs.length > 1).map(([c, fs]) => ({ comp: c, arquivos: fs }));
   passo('deduplicação', 1, 1);
 
   passo('classificação', 0, 1);
   const t1 = performance.now();
-  cabBase = cab; todasBase = todas; nomesArquivos = arquivos.map((a) => a.name);
+  cabBase = cab; todasBase = todas; nomesArquivos = guardados.map((f) => f.caminho);
   const r = processar(cab, todas, cfg);
   linhas = r.linhas;
   const tClass = performance.now() - t1;
@@ -96,16 +130,44 @@ async function carregar(arquivos: File[]) {
   post({
     tipo: 'pronto',
     arquivos: resumoArquivos,
+    repetidas,
+    substituidas,
+    perdidas,
     total: linhas.length,
     municipios: new Set(linhas.map((l) => l.municipio)).size,
     colunas,
     cboReconhecido: linhas.length ? comCbo / linhas.length : 0,
     competencias,
     config: { versao: cfg.versao, data: cfg.data, unidades: cfg.regional.length, regrasVinculo: Object.keys(cfg.vinculos).length },
+    restaurado,
     tempos: { leitura: Math.round(tLeitura), classificacao: Math.round(tClass), total: Math.round(performance.now() - t0) },
   });
   aquecer(linhas); // depois de avisar a tela: o usuário já vê o resultado enquanto isso roda
+  if (!restaurado) await guardarBase(novos);
 
+}
+
+/** Guarda no navegador os arquivos da base atual, para ela voltar ao reabrir a página. */
+async function guardarBase(novos: Lido[]) {
+  try {
+    post({ tipo: 'guardando' });
+    const t = performance.now();
+    const gravar: ExtratoGuardado[] = [];
+    for (const f of novos) {
+      if (!f.bruto) continue;
+      f.guardado = { id: f.id, nome: f.nome, caminho: f.caminho, competencias: f.competencias, bytes: compactar(f.bruto), tamanhoOriginal: f.bruto.length, importadoEm: new Date().toISOString() };
+      gravar.push(f.guardado);
+      f.bruto = undefined;
+    }
+    await sincronizar(gravar, new Set(guardados.map((f) => f.id)));
+    post({ tipo: 'guardado', ...(await resumoGuardado()), ms: Math.round(performance.now() - t) });
+  } catch (e) {
+    post({ tipo: 'guardado', erro: e instanceof Error ? e.message : String(e) });
+  }
+}
+async function resumoGuardado() {
+  const gs = await listarGuardados();
+  return { arquivos: gs.length, bytes: gs.reduce((s, g) => s + g.bytes.length, 0), competencias: [...new Set(gs.flatMap((g) => g.competencias))].sort().reverse() };
 }
 
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
@@ -177,12 +239,53 @@ function exportarUnidades(escopo: Escopo, comp: string, f: FiltroUnidades) {
   return { bytes, nome: `unidades_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
-function reprocessar() {
+function reprocessar(origem: string) {
   if (!todasBase.length) return;
   const t = performance.now();
   linhas = processar(cabBase, todasBase, cfg).linhas;
   aquecer(linhas);
-  post({ tipo: 'reprocessado', ms: Math.round(performance.now() - t) });
+  post({ tipo: 'reprocessado', origem, ms: Math.round(performance.now() - t) });
+}
+
+// ---------- diagnóstico ----------
+const daComp = (comp: string) => (comp ? linhas.filter((l) => l.comp === comp) : linhas);
+/** Pertence ao recorte escolhido? (o diagnóstico olha a base toda e marca o que cai no recorte) */
+function recorte(escopo: Escopo, comp: string): (l: Linha) => boolean {
+  const set = new Set(linhasDoEscopo(linhas, escopo, comp, cfg));
+  return (l) => set.has(l);
+}
+function diagnosticoDe(escopo: Escopo, comp: string) {
+  const base = daComp(comp);
+  const noRec = recorte(escopo, comp);
+  const d = diagnostico(base, noRec, cfg);
+  const contagem = regras.map((r) => { let n = 0, nr = 0; for (const l of base) if (regraAlcanca(r, l)) { n++; if (noRec(l)) nr++; } return { registros: n, registrosRecorte: nr }; });
+  const ls = linhasDoEscopo(linhas, escopo, comp, cfg);
+  const p = painel(ls);
+  const us = listaUnidades(ls);
+  const outras = {
+    equipesPendentes: p.equipesPendentes, motivos: p.motivosIncompletas.slice(0, 3),
+    unidadesFora: filtrarUnidades(us, { alerta: 'fora' }).length, unidadesTipo: filtrarUnidades(us, { alerta: 'tipo' }).length,
+  };
+  return { ...d, alcance: contagem, registros: base.length, outras };
+}
+const resumoLinha = (l: Linha) => ({ municipio: l.municipio, unidade: l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, prof: l.prof, cns: l.cns, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vinRaw: l.vinRaw, equipe: l.equipe, eqRaw: l.eqRaw, ch: l.ch, rede: naRede(l, cfg) });
+
+function exportarPendencias(escopo: Escopo, comp: string) {
+  const d = diagnosticoDe(escopo, comp);
+  const contexto = `Base toda da competência ${competenciaExibicao(comp)} · coluna "No recorte" = ${NOMES_ESCOPO[escopo]} · ${regras.length} regra(s) da GTIR em uso`;
+  const folha = (nome: string, titulo: string, gs: GrupoPendencia[]) => ({
+    nome, titulo, contexto,
+    cabecalho: ['Código', 'Como aparece no CNES', 'Registros', 'No recorte', 'Profissionais', 'Municípios', 'Municípios com mais registros'],
+    linhas: gs.map((g) => [g.codigo || '(sem código)', g.textos.map(([t, n]) => `${t} (${n})`).join(' | '), g.registros, g.registrosRecorte, g.profissionais, g.municipios, g.principais.map(([m, n]) => `${m} (${n})`).join(', ')]),
+  });
+  const bytes = gerarXlsx([
+    folha('Vínculos', 'Vínculos sem classificação', d.vinculos),
+    folha('CBOs', 'Famílias de CBO ainda não revisadas (contadas como Outros)', d.cbos),
+    folha('Tipos de equipe', 'Tipos de equipe não reconhecidos', d.equipes),
+    { nome: 'Regras da GTIR', titulo: 'Regras de classificação em uso', contexto, cabecalho: ['Tipo', 'Código', 'Classificar como', 'Justificativa', 'Criada em', 'Registros alcançados', 'No recorte'],
+      linhas: regras.map((r, i) => [NOME_TIPO_REGRA[r.tipo], r.codigo, r.valor, r.nota, new Date(r.criadaEm).toLocaleString('pt-BR'), d.alcance[i].registros, d.alcance[i].registrosRecorte]) },
+  ]);
+  return { bytes, nome: `diagnostico_${comp}.xlsx` };
 }
 
 // ---------- relatórios ----------
@@ -199,33 +302,50 @@ function contexto(p: PedidoRel) {
   return [NOMES_ESCOPO[p.escopo], comps, descreverFiltros(p.def) && 'filtros: ' + descreverFiltros(p.def)].filter(Boolean).join(' · ');
 }
 
-function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean }) {
-  const x = cruzar(baseRel(p), p.def, redeDe);
-  const med = MEDIDAS.find((m) => m.id === p.def.medida)!;
+/** Uma medida: o resultado como sempre. Várias: uma subcoluna por medida em cada coluna, e o total de cada uma. */
+function cruzarTodas(p: PedidoRel): { r: ReturnType<typeof cruzar>; medidaCol: string[] | null; origemCol: number[] | null } {
+  const ms = medidasDe(p.def);
+  const base = baseRel(p);
+  if (ms.length === 1) return { r: cruzar(base, p.def, redeDe), medidaCol: null, origemCol: null };
+  const rs = ms.map((m) => cruzar(base, { ...p.def, medida: m }, redeDe));
+  // Sem total entre competências para medidas que não se somam: aí o grupo Total sai.
+  const comTotal = !p.def.colunas.includes('comp');
+  const c = combinar(rs, ms, comTotal);
+  return { r: c.r, medidaCol: c.medidaCol, origemCol: c.origemCol };
+}
+
+function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean; comNomes?: boolean }) {
+  const ms = medidasDe(p.def), multi = ms.length > 1;
+  const x = cruzarTodas(p).r;
+  if (multi) { p = { ...p, percentual: 'valor', variacao: false }; }
+  const med = multi
+    ? { rotulo: ms.map((m) => MEDIDAS.find((y) => y.id === m)!.rotulo).join(' e '), regra: ms.map((m) => { const y = MEDIDAS.find((z) => z.id === m)!; return `${y.rotulo}: ${y.regra}`; }).join(' ') }
+    : MEDIDAS.find((m) => m.id === p.def.medida)!;
   const pct = (v: number | null, i: number, j: number) => {
     if (v == null) return '';
     const den = p.percentual === 'linha' ? x.totLinha[i] : p.percentual === 'coluna' ? x.totColuna[j] : p.percentual === 'total' ? x.total : 0;
     return p.percentual === 'valor' ? v : den ? Math.round((v / den) * 1000) / 10 : 0;
   };
-  const rotCol = x.colunas.map((c) => c.join(' · ') || med.rotulo);
+  const rotCol = x.colunas.map((c) => c.filter(Boolean).join(' · ') || med.rotulo);
   const varCols = p.variacao && x.colunas.length >= 2 ? [`Variação (${x.colunas.at(-1)!.join('')} − ${x.colunas.at(-2)!.join('')})`, 'Variação (%)'] : [];
   const unidade = p.percentual === 'valor' ? '' : ` (% ${p.percentual === 'linha' ? 'da linha' : p.percentual === 'coluna' ? 'da coluna' : 'do total'})`;
   const semLinhas = !p.def.linhas.length;
-  const aditiva = p.def.medida === 'carga' || p.def.medida === 'registros';
-  const semTotLinha = !aditiva && p.def.colunas.includes('comp'), semTotCol = !aditiva && p.def.linhas.includes('comp');
-  const cab = [...(semLinhas ? [''] : p.def.linhas.map((c) => ROTULO_CAMPO[c])), ...(p.def.colunas.length ? rotCol : []), ...(semTotLinha ? [] : ['Total']), ...varCols];
+  const aditiva = ms.every((m) => m === 'carga' || m === 'registros');
+  const temCols = multi || p.def.colunas.length > 0;
+  const semTotLinha = multi || (!aditiva && p.def.colunas.includes('comp')), semTotCol = !aditiva && p.def.linhas.includes('comp');
+  const cab = [...(semLinhas ? [''] : p.def.linhas.map((c) => ROTULO_CAMPO[c])), ...(temCols ? rotCol : []), ...(semTotLinha ? [] : ['Total']), ...varCols];
   const corpo = semLinhas ? [] : x.linhas.map((lv, i) => {
-    const vs = p.def.colunas.length ? x.valores[i].map((v, j) => pct(v, i, j)) : [];
+    const vs = temCols ? x.valores[i].map((v, j) => pct(v, i, j)) : [];
     const tot = p.percentual === 'coluna' || p.percentual === 'total' ? (x.total ? Math.round((x.totLinha[i] / x.total) * 1000) / 10 : 0) : p.percentual === 'linha' ? 100 : x.totLinha[i];
     const va = varCols.length ? (() => { const a = x.valores[i].at(-2) ?? 0, b = x.valores[i].at(-1) ?? 0; return [b - a, a ? Math.round(((b - a) / a) * 1000) / 10 : '']; })() : [];
     return [...lv, ...vs, ...(semTotLinha ? [] : [tot]), ...va];
   });
-  const totais = [...(semLinhas ? ['Total'] : p.def.linhas.map((_, k) => (k === 0 ? 'Total' : ''))), ...(p.def.colunas.length ? x.totColuna.map((v, j) => (p.percentual === 'valor' ? v : p.percentual === 'linha' || p.percentual === 'total' ? (x.total ? Math.round((v / x.total) * 1000) / 10 : 0) : 100)) : []), ...(semTotLinha ? [] : [p.percentual === 'valor' ? x.total : 100])];
+  const totais = [...(semLinhas ? ['Total'] : p.def.linhas.map((_, k) => (k === 0 ? 'Total' : ''))), ...(temCols ? x.totColuna.map((v, j) => (p.percentual === 'valor' ? v : p.percentual === 'linha' || p.percentual === 'total' ? (x.total ? Math.round((v / x.total) * 1000) / 10 : 0) : 100)) : []), ...(semTotLinha ? [] : [p.percentual === 'valor' ? x.total : 100])];
   const q = x.qualidade;
   const sobre: (string | number)[][] = [
     ['Relatório', p.titulo], ['Medida', med.rotulo + unidade], ['Como é contado', med.regra], ['Recorte', contexto(p)],
     ['Linhas', p.def.linhas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'], ['Colunas', p.def.colunas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'],
-    ['Registros considerados', x.linhasConsideradas], ['Total geral', x.total],
+    ['Registros considerados', x.linhasConsideradas], ...(multi ? [] : [['Total geral', x.total]]),
     ['Totais', x.sobreposicaoLinhas || x.sobreposicaoColunas ? 'Recontados. Há entidades em mais de uma linha ou coluna; por isso a soma das células pode ser maior que o total.' : 'Recontados com a mesma regra da medida.'],
     ['Qualidade: vínculos à classificar', q.vinculosAC], ['Qualidade: categoria "Outros"', q.categoriaOutro], ['Qualidade: equipes à classificar', q.equipesAC],
     ['Qualidade: unidades fora da Regional_TAB', q.unidadesForaTabela], ['Qualidade: unidades com tipo à classificar', q.unidadesTipoAC],
@@ -233,6 +353,11 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
   ];
   const bytes = gerarXlsx([
     { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
+    ...(p.comNomes ? [(() => {
+      // No XLSX a lista fica plana (os campos do grupo viram colunas), para filtrar e ordenar no Excel.
+      const ln = listaNominal(baseRel(p), p.def, redeDe);
+      return { nome: 'Profissionais', titulo: 'Profissionais que formam este relatório', contexto: `${ln.vinculos} vínculos (o mesmo vínculo em duas equipes aparece uma vez) · ${contexto(p)} · contém nomes e CNS`, cabecalho: [...ln.campos, ...ln.colunas], linhas: ln.grupos.flatMap((g) => g.linhas.map((l) => [...g.titulo, ...l])) };
+    })()] : []),
     { nome: 'Sobre este relatório', titulo: 'Como este relatório foi gerado', contexto: 'Informações para conferir e refazer o resultado', cabecalho: ['Item', 'Valor'], linhas: sobre },
   ]);
   return { bytes, nome: `relatorio_${norm(p.titulo).replace(/[^a-z0-9]+/g, '-').slice(0, 50)}_${usaTodasComps(p) ? 'todas' : p.comp}.xlsx` };
@@ -241,7 +366,21 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
-    if (m.tipo === 'arquivos') await carregar(m.arquivos);
+    if (m.tipo === 'arquivos') {
+      const fs = (m.arquivos as File[]).map((a, i): Fonte => ({ nome: a.name, caminho: m.caminhos?.[i] || a.name, tamanho: a.size, bytes: async () => new Uint8Array(await a.arrayBuffer()) }));
+      await carregar(fs, m.substituir);
+    } else if (m.tipo === 'restaurar') {
+      let gs: ExtratoGuardado[] = [];
+      try { gs = await listarGuardados(); } catch { /* navegador sem IndexedDB: segue sem base guardada */ }
+      if (!gs.length) { post({ tipo: 'semBaseGuardada' }); return; }
+      gs.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+      post({ tipo: 'restaurando', arquivos: gs.length });
+      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes) })), true, true);
+      post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
+    } else if (m.tipo === 'limpar') {
+      try { await apagarTudo(); } catch { /* nada guardado */ }
+      guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' });
+    }
     else if (m.tipo === 'painel') {
       const t = performance.now();
       const p = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));
@@ -253,8 +392,31 @@ self.onmessage = async (e: MessageEvent) => {
       const ms = membrosDe(linhas, m.chave);
       post({ tipo: 'equipe', chave: m.chave, membros: ms.map((l) => ({ prof: l.prof, cns: l.cns, cat: ROTULO_CAT[l.cat] ?? l.cat, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vinRaw: l.vinRaw, vin: l.vin, ch: l.ch })) });
     } else if (m.tipo === 'regional') {
-      cfg = { ...CONFIG_PADRAO, regional: m.lista };
-      reprocessar();
+      regional = m.lista;
+      cfg = montarCfg(regras);
+      reprocessar('regional');
+    } else if (m.tipo === 'regras') {
+      regras = m.regras;
+      cfg = montarCfg(regras);
+      reprocessar('regras');
+    } else if (m.tipo === 'diagnostico') {
+      post({ tipo: 'diagnostico', id: m.id, ...diagnosticoDe(m.escopo as Escopo, m.comp) });
+    } else if (m.tipo === 'grupo') {
+      const ls = linhasDoGrupo(daComp(m.comp), m.grupo, cfg);
+      post({ tipo: 'grupo', grupo: m.grupo, total: ls.length, linhas: ls.slice(0, 500).map(resumoLinha) });
+    } else if (m.tipo === 'simular') {
+      const t = performance.now();
+      const depois = processar(cabBase, todasBase, montarCfg(m.regras)).linhas;
+      const noRec = recorte(m.escopo as Escopo, m.comp);
+      post({ tipo: 'simulado', id: m.id, impacto: compararClassificacao(linhas, depois, noRec), ms: Math.round(performance.now() - t) });
+    } else if (m.tipo === 'exportarPendencias') {
+      const { bytes, nome } = exportarPendencias(m.escopo as Escopo, m.comp);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'importarRegras') {
+      const texto = new TextDecoder('utf-8').decode(await (m.arquivo as File).arrayBuffer()).replace(/^\uFEFF/, '');
+      let json: unknown;
+      try { json = JSON.parse(texto); } catch { throw new Error(`${(m.arquivo as File).name} não é um arquivo de regras válido (JSON).`); }
+      post({ tipo: 'regrasImportadas', ...importarRegras(json), nome: (m.arquivo as File).name });
     } else if (m.tipo === 'importarRegional') {
       const texto = new TextDecoder('utf-8').decode(await (m.arquivo as File).arrayBuffer()).replace(/^\uFEFF/, '');
       const aoa = Papa.parse<string[]>(texto, { skipEmptyLines: true }).data;
@@ -271,8 +433,8 @@ self.onmessage = async (e: MessageEvent) => {
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'relatorio') {
       const t = performance.now();
-      const x = cruzar(baseRel(m), m.def, redeDe);
-      post({ tipo: 'relatorio', id: m.id, resultado: x, ms: Math.round(performance.now() - t), contexto: contexto(m), todas: usaTodasComps(m) });
+      const x = cruzarTodas(m);
+      post({ tipo: 'relatorio', id: m.id, resultado: x.r, medidaCol: x.medidaCol, origemCol: x.origemCol, ms: Math.round(performance.now() - t), contexto: contexto(m), todas: usaTodasComps(m) });
     } else if (m.tipo === 'valoresCampo') {
       const semEste = { ...m.def, filtros: { ...m.def.filtros, [m.campo]: [] } };
       const cont = new Map<string, number>();
@@ -286,6 +448,13 @@ self.onmessage = async (e: MessageEvent) => {
       const tira = !m.comNomes && d.temNomes ? new Set([d.colunas.indexOf('Profissional'), d.colunas.indexOf('CNS')]) : new Set<number>();
       const bytes = gerarXlsx([{ nome: 'Detalhe', titulo: m.titulo, contexto: `${d.explicacao} ${contexto(m)}${tira.size ? ' · sem nomes e CNS' : ''}`, cabecalho: d.colunas.filter((_, i) => !tira.has(i)), linhas: d.linhas.map((r) => r.filter((_, i) => !tira.has(i))) }]);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome: `detalhe_${new Date().toISOString().slice(0, 10)}.xlsx`, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'listaNominal') {
+      const ln = listaNominal(baseRel(m), m.def, redeDe);
+      // No PDF, até 5.000 vínculos; o resto fica para o XLSX.
+      let resta = 5000;
+      const grupos = [];
+      for (const g of ln.grupos) { if (resta <= 0) break; grupos.push({ ...g, linhas: g.linhas.slice(0, resta), cortado: g.linhas.length > resta }); resta -= g.linhas.length; }
+      post({ tipo: 'listaNominal', id: m.id, campos: ln.campos, colunas: ln.colunas, grupos, total: ln.vinculos, gruposTotal: ln.grupos.length });
     } else if (m.tipo === 'exportarRelatorio') {
       const { bytes, nome } = exportarRelatorio(m);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);

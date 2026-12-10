@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CNES Gestor 2.0</title>
+<meta name="claude:search" content="Ferramenta para analisar extratos de profissionais do CNES: importar o CSV do Elasticnes, ver equipes, unidades e profissionais, montar relatórios cruzados e resolver pendências de classificação. Painel com menu lateral, indicadores e tabelas.">
 <style>/*CSS*/</style>
 </head>
 <body>
@@ -20,7 +21,7 @@
     <button type="button" data-pagina="unidades"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="contador oculto" id="contadorUnid"></span></button>
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
-    <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="breve">em breve</span></button>
+    <button type="button" data-pagina="diagnostico"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="contador oculto" id="contadorDiag"></span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span><span class="breve">em breve</span></button>
   </nav>
   <div class="rodape-lateral">Os dados ficam só neste navegador.<br>Nada é enviado para servidores.<br>Versão 2.0 · prévia</div>
@@ -37,17 +38,18 @@
 <section id="pagImportar" class="oculto" style="display:flex;flex-direction:column;gap:20px">
   <div>
     <h1>Importar e processar</h1>
-    <p class="sub">Baixe o extrato no <a href="https://elasticnes.saude.gov.br/profissionais" target="_blank" rel="noopener">Elasticnes</a> (UF RJ, competência desejada, exportar em CSV) e solte o arquivo abaixo.</p>
+    <p class="sub">Baixe o extrato no <a href="https://elasticnes.saude.gov.br/profissionais" target="_blank" rel="noopener">Elasticnes</a> (UF RJ, competência desejada, exportar em CSV) e solte o arquivo abaixo. O nome do arquivo não importa: a competência é lida de dentro dele.</p>
   </div>
   <div class="erro oculto" id="erroImportar" role="alert"></div>
   <div class="linha2">
     <div style="flex:3 1 480px;display:flex;flex-direction:column;gap:16px;min-width:0">
       <div class="soltar" id="zonaSoltar">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#176a86" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-        <b style="font-size:16px;color:#13334c">Arraste os arquivos aqui</b>
-        <span class="sub" style="margin:0">.csv do Elasticnes · vários arquivos de uma vez</span>
-        <button type="button" class="btn claro" id="btnEscolher">Escolher arquivos</button>
+        <b style="font-size:16px;color:#13334c">Arraste os arquivos ou a pasta aqui</b>
+        <span class="sub" style="margin:0">.csv do Elasticnes · vários meses de uma vez · uma pasta com subpastas por competência (ex.: 2026\SET26, 2026\OUT26)</span>
+        <span style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center"><button type="button" class="btn claro" id="btnEscolher">Escolher arquivos</button><button type="button" class="btn claro" id="btnEscolherPasta">Escolher pasta</button></span>
         <input type="file" id="entradaArquivo" accept=".csv" multiple hidden>
+        <input type="file" id="entradaPasta" webkitdirectory multiple hidden>
       </div>
       <div class="cartao oculto" id="cartaoProgresso">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2>Processamento</h2><span class="sub" id="textoProgresso" style="margin:0"></span></div>
@@ -57,8 +59,10 @@
       </div>
       <div class="cartao oculto" id="cartaoBases">
         <h2>Bases carregadas</h2>
+        <p class="sub" style="margin:4px 0 10px">Cada importação se soma à base. Se a competência já estiver carregada, o arquivo novo a substitui.</p>
         <div id="listaBases"></div>
-        <button type="button" class="btn oculto" id="btnIrDashboard" style="margin-top:12px">Ver o Dashboard</button>
+        <p class="sub" id="statusGuardado" role="status" style="margin:10px 0 0;font-size:12px"></p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button type="button" class="btn oculto" id="btnIrDashboard">Ver o Dashboard</button><button type="button" class="btn fantasma oculto" id="btnLimparBase">Limpar a base</button></div>
       </div>
     </div>
     <div style="flex:2 1 300px;display:flex;flex-direction:column;gap:16px;min-width:0">
@@ -70,11 +74,11 @@
       <div class="cartao escuro">
         <h2>Configuração em uso</h2>
         <div style="font-size:28px;font-weight:700">v1</div>
-        <p style="margin:4px 0 0;font-size:13px;line-height:1.5"><span id="cfgUnidades">76</span> unidades na Regional_TAB · vínculos classificados pelo código do CNES · decisões da GTIR de 07/12/2026.</p>
+        <p style="margin:4px 0 0;font-size:13px;line-height:1.5"><span id="cfgUnidades">76</span> unidades na Regional_TAB · vínculos classificados pelo código do CNES · decisões da GTIR de 07/12/2026 · <span id="cfgRegras">nenhuma regra</span> criada no Diagnóstico.</p>
       </div>
       <div class="cartao">
         <h2>Privacidade</h2>
-        <p class="sub" style="line-height:1.5">Nesta prévia, a base não é guardada no computador: ao fechar a página, os dados somem e o arquivo precisa ser importado de novo.</p>
+        <p class="sub" style="line-height:1.5">A base importada fica guardada <b>só neste navegador, neste computador</b>, compactada, e volta sozinha ao abrir a página. Nada é enviado para servidores. Os extratos têm nomes e CNS: em computador compartilhado, use “Limpar a base” ao terminar.</p>
       </div>
     </div>
   </div>
@@ -181,6 +185,58 @@
   </div>
 </section>
 
+<!-- DIAGNÓSTICO -->
+<section id="pagDiagnostico" class="oculto" style="display:flex;flex-direction:column;gap:20px">
+  <div class="cabecalho">
+    <div><h1>Diagnóstico</h1><p class="sub" id="dgSub">Nenhuma base carregada</p></div>
+  </div>
+  <div class="cartao" id="cartaoRegras">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+      <div><h2>Regras da GTIR</h2><p class="sub" id="rgStatus" style="margin:4px 0 0"></p></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn fantasma" id="btnRgExportar">Exportar regras</button>
+        <button type="button" class="btn fantasma" id="btnRgImportar">Importar regras</button>
+        <button type="button" class="btn fantasma oculto" id="btnRgDesfazer">Desfazer última alteração</button>
+        <button type="button" class="btn fantasma" id="btnRgPadrao">Remover todas</button>
+        <input type="file" id="entradaRegras" accept=".json" hidden>
+      </div>
+    </div>
+    <p class="sub oculto" id="rgAviso" role="status" style="margin:10px 0 0"></p>
+    <div class="tabela-caixa" style="margin-top:12px"><table id="tabelaRegras"></table></div>
+  </div>
+  <div class="vazio" id="dgVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para ver as pendências.</div>
+  <div id="dgConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <section class="kpis" id="dgKpis" aria-label="Pendências"></section>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+    <p class="sub" style="margin:0;flex:1 1 420px">As regras valem para a base inteira. A coluna <b>No recorte</b> mostra quanto de cada pendência cai no modo de análise escolhido acima. Antes de salvar, a tela mostra o que muda nos números.</p>
+    <button type="button" class="btn" id="btnExportarDiag" disabled>Exportar pendências (XLSX)</button>
+    </div>
+    <section class="cartao">
+      <h2>Vínculos sem classificação</h2>
+      <p class="sub">Registros cujo código de vínculo não tem regra. Ficam como “À classificar” em todas as telas e relatórios.</p>
+      <div class="tabela-caixa"><table id="dgVinculos"></table></div>
+    </section>
+    <section class="cartao">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px">
+        <div><h2>CBOs ainda não revisados</h2><p class="sub" style="margin:4px 0 0">Famílias de CBO que hoje caem em “Outros”. Classifique as que entram em alguma categoria e marque as demais como revisadas.</p></div>
+        <button type="button" class="btn fantasma" id="btnCboRevisar" disabled>Marcar selecionadas como “Outros”</button>
+      </div>
+      <div class="tabela-caixa" style="max-height:560px;overflow:auto;margin-top:12px"><table id="dgCbos"></table></div>
+      <p class="sub" id="dgCbosNota" style="font-size:12px"></p>
+    </section>
+    <section class="cartao">
+      <h2>Tipos de equipe não reconhecidos</h2>
+      <p class="sub">Códigos de tipo de equipe que a configuração não conhece. Sem sigla, a equipe não é avaliada.</p>
+      <div class="tabela-caixa"><table id="dgEquipes"></table></div>
+    </section>
+    <section class="cartao">
+      <h2>Outras pendências</h2>
+      <p class="sub">Estas não se resolvem com regra de código: dependem do cadastro da unidade ou da composição da equipe no CNES.</p>
+      <div id="dgOutras"></div>
+    </section>
+  </div>
+</section>
+
 <!-- RELATÓRIOS -->
 <section id="pagRelatorios" class="oculto" style="display:flex;flex-direction:column;gap:16px">
   <div class="cabecalho"><div><h1>Relatórios</h1><p class="sub" id="relSub">Monte uma tabela cruzando campos em linhas e colunas, ou comece por um modelo.</p></div></div>
@@ -208,6 +264,7 @@
       </div>
       <div class="filtros" style="padding:12px 0 0">
         <label>Contar<select id="relMedida"></select></label>
+        <div class="medidas-extra"><span class="rotulo-campo">Mostrar também</span><div class="zona-chips" id="relMedidasExtra"></div><select id="relAddMedida" aria-label="Mostrar também outra medida"></select></div>
         <label>Mostrar<select id="relPercentual"><option value="valor">Valores</option><option value="linha">% da linha</option><option value="coluna">% da coluna</option><option value="total">% do total</option></select></label>
         <label>Ordenar linhas<select id="relOrdem"><option value="natural">Pela ordem dos campos</option><option value="maior">Maior total primeiro</option><option value="menor">Menor total primeiro</option></select></label>
         <label>Mostrar linhas<select id="relTop"><option value="0">Todas</option><option value="10">10 primeiras</option><option value="20">20 primeiras</option><option value="50">50 primeiras</option></select></label>
@@ -220,7 +277,7 @@
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px">
         <div style="min-width:0"><h2 id="relTitulo">Resultado</h2><p class="sub" id="relContexto" style="margin:4px 0 0"></p></div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-          <label class="sub" style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="relComNomes"> Incluir nomes e CNS ao exportar detalhes</label>
+          <label class="sub" style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="relComNomes"> Incluir a lista de profissionais (nomes e CNS) no PDF e no XLSX</label>
           <button type="button" class="btn fantasma" id="relPdf" disabled>PDF</button>
           <button type="button" class="btn" id="relXlsx" disabled>Exportar XLSX</button>
         </div>
@@ -265,6 +322,22 @@
     <div style="flex:3 1 380px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Equipes</h2><div class="tabela-caixa"><table id="dlgUnidEquipes"></table></div></div>
     <div style="flex:1 1 200px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Profissionais por categoria</h2><ul class="checagem" id="dlgUnidCats"></ul></div>
   </div>
+</dialog>
+<dialog id="dlgRegra" aria-labelledby="dlgRegraTitulo">
+  <div class="dlg-topo"><div><h2 id="dlgRegraTitulo">Nova regra</h2><p class="sub" id="dlgRegraSub" style="margin:4px 0 0"></p></div><button type="button" class="btn fantasma" id="dlgRegraFechar">Fechar</button></div>
+  <form id="formRegra" class="cartao filtros" style="margin-bottom:14px">
+    <label>Código<input type="text" id="rgCodigo" required autocomplete="off"></label>
+    <label id="rgValorRotulo">Classificar como<select id="rgValor" required></select></label>
+    <label class="oculto" id="rgOutroRotulo">Novo tipo / sigla<input type="text" id="rgOutro" autocomplete="off"></label>
+    <label class="largo">Justificativa (quem decidiu e por quê)<input type="text" id="rgNota" required placeholder="Ex.: decisão da GTIR em 10/12/2026, conforme portaria…" autocomplete="off"></label>
+    <button type="submit" class="btn" id="rgSalvar" disabled>Salvar regra</button>
+  </form>
+  <p class="sub" id="rgDica" style="margin:0 0 12px"></p>
+  <div class="alerta oculto" id="rgErro" role="alert"></div>
+  <div class="cartao" id="rgImpacto"><h2 style="font-size:15px">O que muda</h2><p class="sub" id="rgImpactoTexto">Escolha a classificação para ver o efeito nos números.</p><ul class="checagem" id="rgImpactoLista"></ul></div>
+  <h2 style="font-size:15px;margin:16px 0 8px">Registros desta pendência</h2>
+  <div class="tabela-caixa" style="max-height:40vh;overflow:auto"><table id="rgRegistros"></table></div>
+  <p class="sub" id="rgRegistrosNota" style="font-size:12px"></p>
 </dialog>
 <dialog id="dlgFiltro" aria-labelledby="dlgFiltroTitulo">
   <div class="dlg-topo"><div><h2 id="dlgFiltroTitulo"></h2><p class="sub" style="margin:4px 0 0">Marque os valores que entram no relatório. Os números são registros no recorte atual.</p></div><button type="button" class="btn fantasma" id="dlgFiltroFechar">Fechar</button></div>

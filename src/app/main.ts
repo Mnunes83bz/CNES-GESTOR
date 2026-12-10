@@ -4,6 +4,7 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades } from '../core/a
 import { AC, CONFIG_PADRAO } from '../config/padrao';
 import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
 import { iniciarRelatorios } from './relatorios';
+import { iniciarDiagnostico } from './diagnostico';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -16,13 +17,16 @@ const pct = (a: number, b: number) => (b ? ((a / b) * 100).toLocaleString('pt-BR
 const worker = new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER], { type: 'text/javascript' })));
 
 interface Pronto {
-  arquivos: { nome: string; linhas: number; duplicadas: number }[];
+  arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];
+  repetidas: { comp: string; arquivos: string[] }[];
+  substituidas: string[]; perdidas: string[];
   total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
+  restaurado?: boolean;
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -60,6 +64,7 @@ function abrir(p: Pagina) {
   $('pagProfissionais').classList.toggle('oculto', p !== 'profissionais');
   $('pagUnidades').classList.toggle('oculto', p !== 'unidades');
   $('pagRelatorios').classList.toggle('oculto', p !== 'relatorios');
+  $('pagDiagnostico').classList.toggle('oculto', p !== 'diagnostico');
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
   window.scrollTo({ top: 0 });
 }
@@ -68,8 +73,16 @@ document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) =
 // ---------- importar ----------
 const ETAPAS = [['leitura', 'Leitura do arquivo'], ['deduplicação', 'Deduplicação'], ['classificação', 'Classificação'], ['indicadores', 'Indicadores']];
 
-function enviar(lista: FileList | File[]) {
-  const arquivos = [...lista];
+/** Arquivo com o caminho relativo (quando veio de uma pasta), para mostrar de qual subpasta é cada extrato. */
+interface Entrada { arquivo: File; caminho: string }
+
+function enviar(lista: FileList | File[] | Entrada[], daPasta = false) {
+  let entradas: Entrada[] = [...lista].map((x) => (x instanceof File ? { arquivo: x, caminho: x.webkitRelativePath || x.name } : x));
+  // Numa pasta, só os CSV interessam (o resto é ignorado em silêncio).
+  if (daPasta) entradas = entradas.filter((e) => /\.csv$/i.test(e.arquivo.name));
+  if (daPasta && !entradas.length) { mostrarErro('Nenhum arquivo .csv nessa pasta nem nas subpastas.'); return; }
+  entradas.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+  const arquivos = entradas.map((e) => e.arquivo);
   const invalidos = arquivos.filter((a) => !/\.csv$/i.test(a.name));
   if (invalidos.length) {
     mostrarErro(`Por enquanto esta versão lê apenas CSV. No Elasticnes, escolha Exportar → CSV. (${invalidos.map((a) => a.name).join(', ')})`);
@@ -81,7 +94,7 @@ function enviar(lista: FileList | File[]) {
   $('cartaoProgresso').classList.remove('oculto');
   $('textoProgresso').textContent = `${arquivos.length} arquivo(s), ${(arquivos.reduce((s, a) => s + a.size, 0) / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
   desenharEtapas('leitura', 0);
-  worker.postMessage({ tipo: 'arquivos', arquivos });
+  worker.postMessage({ tipo: 'arquivos', arquivos, caminhos: entradas.map((e) => e.caminho) });
 }
 function desenharEtapas(etapa: string, fracao: number) {
   const i = ETAPAS.findIndex(([k]) => k === etapa);
@@ -95,8 +108,38 @@ function mostrarErro(msg: string) { $('erroImportar').textContent = msg; $('erro
 const zona = $('zonaSoltar');
 zona.addEventListener('dragover', (e) => { e.preventDefault(); zona.classList.add('sobre'); });
 zona.addEventListener('dragleave', () => zona.classList.remove('sobre'));
-zona.addEventListener('drop', (e) => { e.preventDefault(); zona.classList.remove('sobre'); if (e.dataTransfer?.files.length) enviar(e.dataTransfer.files); });
+// Pastas arrastadas: percorre as subpastas e guarda o caminho de cada arquivo.
+async function lerSoltos(dt: DataTransfer): Promise<{ entradas: Entrada[]; temPasta: boolean }> {
+  const raizes = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
+  const temPasta = raizes.some((r) => r.isDirectory);
+  if (!temPasta) return { entradas: [...dt.files].map((f) => ({ arquivo: f, caminho: f.name })), temPasta };
+  const entradas: Entrada[] = [];
+  const visitar = async (en: FileSystemEntry): Promise<void> => {
+    if (en.isFile) {
+      const f = await new Promise<File>((ok, erro) => (en as FileSystemFileEntry).file(ok, erro));
+      entradas.push({ arquivo: f, caminho: en.fullPath.replace(/^\//, '') });
+    } else if (en.isDirectory) {
+      const leitor = (en as FileSystemDirectoryEntry).createReader();
+      for (;;) {
+        const lote = await new Promise<FileSystemEntry[]>((ok, erro) => leitor.readEntries(ok, erro));
+        if (!lote.length) break;
+        for (const x of lote) await visitar(x);
+      }
+    }
+  };
+  for (const r of raizes) await visitar(r);
+  return { entradas, temPasta };
+}
+zona.addEventListener('drop', async (e) => {
+  e.preventDefault(); zona.classList.remove('sobre');
+  if (!e.dataTransfer?.items.length) return;
+  try { const { entradas, temPasta } = await lerSoltos(e.dataTransfer); enviar(entradas, temPasta); }
+  catch { if (e.dataTransfer.files.length) enviar(e.dataTransfer.files); }
+});
+$('btnLimparBase').addEventListener('click', () => { const b = $<HTMLButtonElement>('btnLimparBase'); b.disabled = true; b.textContent = 'Limpando…'; worker.postMessage({ tipo: 'limpar' }); });
 $('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
+$('btnEscolherPasta').addEventListener('click', () => $<HTMLInputElement>('entradaPasta').click());
+$<HTMLInputElement>('entradaPasta').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files, true); i.value = ''; });
 $<HTMLInputElement>('entradaArquivo').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files); i.value = ''; });
 
 function desenharImportado(p: Pronto) {
@@ -104,9 +147,19 @@ function desenharImportado(p: Pronto) {
   $('textoProgresso').textContent = `Concluído em ${(p.tempos.total / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`;
   $('notaProgresso').textContent = `Leitura ${(p.tempos.leitura / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s · classificação ${(p.tempos.classificacao / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`;
   $('cartaoBases').classList.remove('oculto');
-  $('listaBases').innerHTML = p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
-    ? `<div class="base aviso"><div><b>${esc(a.nome)}</b><small>Mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
-    : `<div class="base"><div><b>${esc(a.nome)}</b><small>${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}</small></div></div>`).join('')
+  const compsTexto = (a: Pronto['arquivos'][number]) => a.competencias.length ? `competência ${a.competencias.map(competenciaExibicao).join(', ')}` : 'competência não identificada';
+  const alertas = (a: Pronto['arquivos'][number]) => [
+    a.competenciaNome && a.competencias.length && !a.competencias.includes(a.competenciaNome) ? `Atenção: a pasta indica ${competenciaExibicao(a.competenciaNome)}, mas o arquivo é de ${a.competencias.map(competenciaExibicao).join(', ')}. Confira se o arquivo está na pasta certa.` : '',
+    a.semCompetencia ? `${fmt(a.semCompetencia)} linhas sem competência.` : '',
+  ].filter(Boolean);
+  const trocas = [
+    p.substituidas.length ? `<div class="base"><div><b>Competência ${p.substituidas.map(competenciaExibicao).join(', ')} substituída</b><small>Já estava na base; ficou a do arquivo importado agora.</small></div></div>` : '',
+    p.perdidas.length ? `<div class="base aviso"><div><b>Competência ${p.perdidas.map(competenciaExibicao).join(', ')} saiu da base</b><small>Ela estava no mesmo arquivo de uma competência substituída. Importe-a de novo se precisar.</small></div></div>` : '',
+  ].join('');
+  $('listaBases').innerHTML = trocas + (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
+    + p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
+    ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
+    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b>${a.novo ? ' <span class="selo">novo</span>' : ''}<small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div></div>`).join('')
     + `<p class="sub">Base atual: <b>${fmt(p.total)}</b> registros · ${fmt(p.municipios)} municípios · competência ${p.competencias.map(competenciaExibicao).join(', ') || 'não identificada'}.</p>`;
   $('listaColunas').innerHTML = p.colunas.map((c) => `<li><span>${esc(c.rotulo)}</span><b class="${c.ok ? 'ok' : 'falta'}">${c.ok ? 'OK' : 'Ausente'}</b></li>`).join('')
     + `<li><span>CBO com código reconhecido</span><b class="${p.cboReconhecido > 0.99 ? 'ok' : 'falta'}">${pct(p.cboReconhecido, 1)}</b></li>`;
@@ -114,6 +167,7 @@ function desenharImportado(p: Pronto) {
   $('notaColunas').textContent = faltaSus ? 'Sem a coluna “Atende SUS”, a rede é definida só por município, natureza e gestão.' : 'Todas as colunas usadas para definir a rede estão presentes.';
   $('cartaoColunas').classList.remove('oculto');
   $('btnIrDashboard').classList.remove('oculto');
+  $('btnLimparBase').classList.remove('oculto');
   // controles do painel
   $<HTMLSelectElement>('selComp').innerHTML = p.competencias.map((c) => `<option value="${esc(c)}">${esc(competenciaExibicao(c))}</option>`).join('') || '<option value="">—</option>';
   estado.comp = p.competencias[0] ?? '';
@@ -165,7 +219,7 @@ function desenharPainel(p: Painel, ms: number) {
   const motivos = p.motivosIncompletas.slice(0, 2).map(([m, n]) => `${fmt(n)} ${m.toLowerCase()}`).join(' · ');
   const itens: string[] = [];
   if (p.equipesPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.equipesPendentes)} equipes incompletas</b><small>${esc(motivos)}</small></div><button type="button" class="link" data-ir-equipes>Ver equipes</button></div>`);
-  if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} códigos de vínculo diferentes</small></div><span class="sub">Configurações (em breve)</span></div>`);
+  if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} códigos de vínculo diferentes</small></div><button type="button" class="link" data-ir-diag>Resolver no Diagnóstico</button></div>`);
   if (p.excessoCarga) itens.push(`<div class="pendencia"><div><b>${fmt(p.excessoCarga)} possíveis excessos de carga</b><small>acima de 60h em equipes da APS</small></div><button type="button" class="link" data-ir-prof>Conferir</button></div>`);
   $('pendencias').innerHTML = itens.join('') || '<p class="ok">Nenhuma pendência neste recorte.</p>';
 
@@ -187,6 +241,7 @@ function desenharIncompletas() {
 }
 
 $('pendencias').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('[data-ir-diag]')) { abrir('diagnostico'); return; }
   if ((e.target as HTMLElement).closest('[data-ir-prof]')) { estado.filtroPr = { alerta: 'excesso' }; estado.paginaPr = 0; abrir('profissionais'); desenharProfs(); return; }
   if (!(e.target as HTMLElement).closest('[data-ir-equipes]')) return;
   estado.filtro = { situacao: 'À CLASSIFICAR' }; estado.paginaEq = 0;
@@ -279,6 +334,7 @@ function baixar(nome: string, bytes: Uint8Array, tipo = 'application/vnd.openxml
   const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   for (const id of ['btnExportarEquipes', 'btnExportarProf', 'btnExportarUnid']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
+  diagnostico.arquivoPronto();
 }
 
 // ---------- profissionais ----------
@@ -411,7 +467,7 @@ function pedirUnidades() {
   estado.pedidoUn++;
   worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
 }
-function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
+function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
 
 function desenharUnidades() {
   const us = estado.unids; if (!us) return;
@@ -506,7 +562,8 @@ const relatorios = iniciarRelatorios({
   comp: () => estado.comp,
   setEscopo: (e) => { $<HTMLSelectElement>('selEscopo').value = e; estado.escopo = e; pedirTudo(); },
   carimbo: () => ({
-    'Configuração': `v${estado.pronto?.config.versao ?? CONFIG_PADRAO.versao} (regras de ${CONFIG_PADRAO.data})`,
+    'Configuração': `v${CONFIG_PADRAO.versao} (padrão de ${CONFIG_PADRAO.data})`,
+    'Regras da GTIR': diagnostico.regras().length ? `${diagnostico.regras().length} regra(s) · ${diagnostico.info()}` : 'nenhuma regra além da configuração padrão',
     'Regional_TAB': `${estado.regional.length} unidades · ${estado.regionalInfo}`,
     'Gerado em': new Date().toLocaleString('pt-BR'),
     'Ferramenta': 'CNES Gestor 2.0',
@@ -514,12 +571,39 @@ const relatorios = iniciarRelatorios({
   temVariasComps: () => (estado.pronto?.competencias.length ?? 0) > 1,
 });
 
+// ---------- diagnóstico ----------
+const diagnostico = iniciarDiagnostico({
+  worker, esc, fmt,
+  pronto: () => !!estado.pronto,
+  escopo: () => estado.escopo,
+  comp: () => estado.comp,
+  nomeEscopo: () => NOMES_ESCOPO[estado.escopo],
+  irEquipesPendentes: () => { estado.filtro = { situacao: 'À CLASSIFICAR' }; estado.paginaEq = 0; abrir('equipes'); desenharEquipes(); },
+  irUnidades: (alerta) => { estado.filtroUn = { alerta }; estado.paginaUn = 0; abrir('unidades'); desenharUnidades(); },
+});
+
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
-  if (relatorios.onMensagem(m)) return;
+  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
-  else if (m.tipo === 'pronto') { estado.pronto = m as Pronto; desenharImportado(m as Pronto); }
+  else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
+  else if (m.tipo === 'pronto') {
+    estado.pronto = m as Pronto; desenharImportado(m as Pronto);
+    if (m.restaurado) { $('textoProgresso').textContent = 'Base guardada recuperada'; if (estado.pagina === 'importar') abrir('dashboard'); }
+  }
+  else if (m.tipo === 'restaurando') {
+    $('cartaoProgresso').classList.remove('oculto');
+    $('textoProgresso').textContent = `Recuperando a base guardada neste navegador (${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''})…`;
+    desenharEtapas('leitura', 0);
+  }
+  else if (m.tipo === 'semBaseGuardada') { /* primeira vez ou base limpa: nada a fazer */ }
+  else if (m.tipo === 'guardando') $('statusGuardado').textContent = 'Guardando a base neste navegador…';
+  else if (m.tipo === 'guardado') {
+    $('statusGuardado').textContent = m.erro
+      ? `Não foi possível guardar a base neste navegador (${m.erro}). Ela vale até fechar a página.`
+      : `Guardada neste navegador: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
+  }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
   else if (m.tipo === 'equipe') desenharMembros(m.membros);
@@ -527,6 +611,7 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'profissional') desenharVinculos(m.vinculos);
   else if (m.tipo === 'unidades' && m.id === estado.pedidoUn) { estado.unids = m.unidades; desenharUnidades(); }
   else if (m.tipo === 'unidade') desenharUnidade(m);
+  else if (m.tipo === 'reprocessado' && m.origem === 'regras') { pedirTudo(); diagnostico.reprocessado(m.ms); }
   else if (m.tipo === 'reprocessado') { pedirTudo(); avisoRegional(`${$('regAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(m.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); }
   else if (m.tipo === 'regionalImportada') {
     if (!m.unidades.length) avisoRegional(`Nenhuma unidade válida em ${m.nome}. Confira se há uma coluna CNES.`);
@@ -539,3 +624,4 @@ worker.onerror = (e) => mostrarErro('Erro no processamento: ' + e.message);
 
 iniciarRegional();
 abrir('importar');
+worker.postMessage({ tipo: 'restaurar' }); // depois da Regional_TAB e das regras, para classificar com elas

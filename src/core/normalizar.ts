@@ -79,3 +79,20 @@ export function codigoInicial(v: unknown): string {
   const m = String(v ?? '').trim().match(/^(\d+)/);
   return m ? m[1] : '';
 }
+
+const MESES: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+
+/**
+ * Competência escrita no nome de uma pasta ou arquivo, se houver: "SET26", "set2026",
+ * "2026-09", "09_2026", "202609". Usada só para conferir; a competência que vale é a de dentro do arquivo.
+ */
+export function competenciaDoNome(nome: string): string {
+  const n = norm(nome).replace(/\.csv$/, '');
+  let m = n.match(/(?:^|[^a-z])(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*[\s_\-.]*((?:20)?\d{2})(?!\d)/);
+  if (m) return fmt(m[2].length === 2 ? 2000 + +m[2] : +m[2], MESES[m[1]]);
+  m = n.match(/(?:^|\D)((?:19|20)\d{2})[\s_\-.]?(0[1-9]|1[0-2])(?!\d)/);
+  if (m) return fmt(+m[1], +m[2]);
+  m = n.match(/(?:^|\D)(0?[1-9]|1[0-2])[\s_\-.]((?:19|20)\d{2})(?!\d)/);
+  if (m) return fmt(+m[2], +m[1]);
+  return '';
+}

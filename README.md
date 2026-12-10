@@ -4,13 +4,17 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável) e Relatórios. Em construção: Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios e Diagnóstico. Em construção: Configurações.
 
 ## Como usar
 
 1. Baixe o arquivo [`dist/CNES_Gestor_2.0.html`](dist/CNES_Gestor_2.0.html) e abra no Chrome ou Edge.
 2. No Elasticnes, exporte o extrato de profissionais da UF RJ em **CSV**.
 3. Arraste o CSV para a tela **Importar e processar**.
+
+O Elasticnes baixa sempre com o mesmo nome (`CNES - EXTRATO PROFISSIONAIS SUS.csv`). O nome não importa: a competência é lida da coluna `dt_comp` de dentro do arquivo. Para guardar vários meses, use uma subpasta por competência (ex.: `ElaticCNES\2026\SET26`, `ElaticCNES\2026\OUT26`) e importe a pasta inteira com **Escolher pasta** ou arrastando-a. Cada importação se soma à base; se a competência já estiver carregada, o arquivo novo a substitui. **Limpar a base** recomeça do zero.
+
+A base fica guardada no próprio navegador (IndexedDB, CSV original compactado: cerca de 10 MB por competência) e volta sozinha ao abrir ou atualizar a página. Nada é enviado para servidores; em computador compartilhado, use **Limpar a base** ao terminar. A tela mostra a competência de cada arquivo, avisa quando o nome da pasta não bate com o conteúdo e quando a mesma competência vem em dois arquivos diferentes.
 
 ## O que mudou em relação à versão 28
 
@@ -62,6 +66,20 @@ npm run processar -- extrato.csv saida.json
 ## Dados pessoais
 
 Os extratos do CNES trazem nomes e CNS de profissionais. Eles **nunca** devem ser versionados neste repositório: o `.gitignore` bloqueia arquivos `.csv`, `.xlsx` e a pasta `dados/`.
+
+## Várias medidas no mesmo relatório
+
+Em **Contar**, a medida principal; em **Mostrar também**, outras medidas (ex.: profissionais e carga horária). Cada coluna ganha uma subcoluna por medida, e o grupo **Total** traz o total de cada uma, recontado pela sua própria regra. Com mais de uma medida a tabela mostra só valores (sem %), e a variação entre competências fica para relatórios de uma medida.
+
+## Regras da GTIR (tela Diagnóstico)
+
+A tela Diagnóstico lista o que está sem classificação na base (vínculos, famílias de CBO ainda não revisadas e tipos de equipe desconhecidos) e permite criar regras sem mexer no código:
+
+- **Vínculo:** código completo ou prefixo (`09` alcança `090100` e `090200`); o prefixo mais longo vence.
+- **CBO:** família (4 dígitos) ou código completo (6 caracteres); o código vence a família. “Outros” marca a família como revisada sem mudar números.
+- **Tipo de equipe:** código do CNES → sigla. Siglas fora da lista da APS ficam como “fora da APS”.
+
+Toda regra exige justificativa e mostra antes de salvar quantos registros, profissionais e equipes mudam. As regras ficam no navegador (com “Desfazer”), podem ser exportadas e importadas em JSON e são citadas na aba “Sobre este relatório” das exportações. O código está em `src/core/regras.ts`.
 
 ## Conferência dos relatórios
 

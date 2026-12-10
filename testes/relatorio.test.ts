@@ -62,3 +62,55 @@ describe('modelos prontos', () => {
   it('todos rodam', () => { for (const m of MODELOS_PRONTOS) expect(() => cruzar(so10, m, rede)).not.toThrow(); });
   it('ids únicos', () => expect(new Set(MODELOS_PRONTOS.map((m) => m.id)).size).toBe(MODELOS_PRONTOS.length));
 });
+
+describe('mesmo campo nas colunas e no filtro', () => {
+  it('CBO nas colunas, filtrado para um código: só esse código aparece e o total segue o filtro', () => {
+    const x = cruzar(so10, def({ linhas: ['cnes'], colunas: ['cbo'], filtros: { cbo: ['223505 ENFERMEIRO'] } }), rede);
+    expect(x.colunas).toEqual([['223505 ENFERMEIRO']]);
+    expect(x.total).toBe(1);
+    const d = detalhar(so10, def({ linhas: ['cnes'], colunas: ['cbo'], filtros: { cbo: ['223505 ENFERMEIRO'] } }), rede, null, null);
+    expect(d.linhas).toHaveLength(1);
+  });
+});
+
+describe('CBO em campos separados', () => {
+  it('código e descrição separados, cruzados e filtrados', () => {
+    const x = cruzar(so10, def({ linhas: ['cboDescricao'], colunas: ['cboCodigo'], filtros: { cboFamilia: ['2251'] } }), rede);
+    expect(x.linhas).toEqual([['MEDICO']]); expect(x.colunas).toEqual([['225142']]); expect(x.total).toBe(1);
+  });
+});
+
+describe('várias medidas na mesma tabela', async () => {
+  const { combinar, medidasDe } = await import('../src/core/relatorio');
+  it('uma subcoluna por medida e o total de cada uma, cada medida pela sua regra', () => {
+    const d = def({ linhas: ['cnes'], colunas: ['categoria'], medida: 'profissionais', outrasMedidas: ['carga'] });
+    const ms = medidasDe(d);
+    const c = combinar(ms.map((m) => cruzar(so10, { ...d, medida: m }, rede)), ms, true);
+    expect(c.r.colunas).toEqual([['Médico', 'Profissionais'], ['Médico', 'Carga horária (h)'], ['Enfermeiro', 'Profissionais'], ['Enfermeiro', 'Carga horária (h)'], ['Total', 'Profissionais'], ['Total', 'Carga horária (h)']]);
+    // unidade 1: 1 médico com 40h (o mesmo vínculo em duas equipes conta uma vez) e 1 enfermeiro com 40h
+    expect(c.r.valores[0]).toEqual([1, 40, 1, 40, 2, 80]);
+    // total geral: 2 profissionais (o médico de duas unidades conta uma vez), 100h (40 + 20 + 40)
+    expect(c.r.totColuna.slice(-2)).toEqual([2, 100]);
+    expect(c.origemCol).toEqual([0, 0, 1, 1, -1, -1]);
+  });
+  it('sem colunas: uma coluna por medida', () => {
+    const d = def({ linhas: ['cnes'], medida: 'profissionais', outrasMedidas: ['carga'] });
+    const c = combinar(medidasDe(d).map((m) => cruzar(so10, { ...d, medida: m }, rede)), medidasDe(d), true);
+    expect(c.r.colunas).toEqual([['Profissionais'], ['Carga horária (h)']]);
+    expect(c.r.valores.map((v) => v)).toEqual([[2, 80], [1, 20]]);
+  });
+});
+
+describe('lista nominal', async () => {
+  const { listaNominal } = await import('../src/core/relatorio');
+  it('agrupada pelos campos das linhas, sem repetir colunas, com subtotais', () => {
+    const ln = listaNominal(so10, def({ linhas: ['cnes'], colunas: ['categoria'] }), rede);
+    expect(ln.campos).toEqual(['CNES']);
+    // sem Competência (uma só) nem Unidade (o grupo já é a unidade)
+    expect(ln.colunas).toEqual(['Categoria', 'Profissional', 'CNS', 'CBO', 'Vínculo', 'Equipes', 'Carga (h)']);
+    expect(ln.grupos.map((g) => [g.titulo[0], g.profissionais, g.vinculos, g.horas])).toEqual([['0000001', 2, 2, 80], ['0000002', 1, 1, 20]]);
+    // médico 10 na unidade 1: o mesmo vínculo em duas equipes aparece uma vez
+    expect(ln.grupos[0].linhas.find((l) => l[0] === 'Médico')).toEqual(['Médico', 'P10', '10', '225142 MEDICO', 'SERVIDOR', 'A | B', 40]);
+    expect(ln.vinculos).toBe(3);
+  });
+});
