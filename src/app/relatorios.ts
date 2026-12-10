@@ -2,6 +2,7 @@
 // modelos prontos e salvos, exportação XLSX e PDF.
 import { CAMPOS, MEDIDAS, medidasDe, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
 import { SETOR } from '../exportar/xlsx';
+import { noVisualizador, salvarArquivo } from './salvar';
 
 export interface Contexto {
   worker: Worker;
@@ -387,18 +388,20 @@ export function iniciarRelatorios(ctx: Contexto) {
     worker.postMessage({ tipo: 'exportarRelatorio', ...pedidoBase(), titulo: titulo(), percentual: st.op.percentual, carimbo: ctx.carimbo(), variacao: comVariacao(st.res), comNomes: $<HTMLInputElement>('relComNomes').checked });
   });
   // PDF: a janela abre no clique (senão o navegador bloqueia); com a lista de nomes, o conteúdo chega depois do worker.
-  let pdfPendente: { w: Window; id: number } | null = null;
+  // Dentro do visualizador do Claude (ex.: no celular) não há janela nova: o PDF sai como página .html
+  // que abre a impressão do aparelho, onde se escolhe "Salvar como PDF" ou compartilhar.
+  let pdfPendente: { w: Window | null; id: number } | null = null;
   let pedidoLista = 0;
   $('relPdf').addEventListener('click', () => {
     if (!st.res) return;
-    const w = window.open('', '_blank');
-    if (!w) { aviso('O navegador bloqueou a janela do PDF. Permita janelas pop-up para este arquivo.'); return; }
+    const w = noVisualizador() ? null : window.open('', '_blank');
+    if (!w && !noVisualizador()) { aviso('O navegador bloqueou a janela do PDF. Permita janelas pop-up para este arquivo.'); return; }
     if (!$<HTMLInputElement>('relComNomes').checked) { escreverPdf(w, null); return; }
-    w.document.write('<p style="font-family:Arial">Montando a lista de profissionais…</p>');
+    w?.document.write('<p style="font-family:Arial">Montando a lista de profissionais…</p>');
     pedidoLista++; pdfPendente = { w, id: pedidoLista };
     worker.postMessage({ tipo: 'listaNominal', id: pedidoLista, ...pedidoBase() });
   });
-  function escreverPdf(w: Window, lista: { campos: string[]; colunas: string[]; grupos: { titulo: string[]; linhas: (string | number)[][]; profissionais: number; vinculos: number; horas: number; cortado: boolean }[]; total: number; gruposTotal: number } | null) {
+  function escreverPdf(w: Window | null, lista: { campos: string[]; colunas: string[]; grupos: { titulo: string[]; linhas: (string | number)[][]; profissionais: number; vinculos: number; horas: number; cortado: boolean }[]; total: number; gruposTotal: number } | null) {
     const r = st.res; if (!r) return;
     const logo = (() => { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } })();
     // O PDF leva todas as linhas: desenha sem paginação, copia e volta à página atual.
@@ -423,8 +426,7 @@ export function iniciarRelatorios(ctx: Contexto) {
       <p class="nota" style="margin:0 0 8px">${fmt(lista.total)} vínculos em ${fmt(lista.gruposTotal)} grupo${lista.gruposTotal === 1 ? '' : 's'}${lista.campos.length ? ` (por ${lista.campos.join(' › ').toLowerCase()})` : ''}, em ordem de nome. O mesmo vínculo listado em duas equipes aparece uma vez. Contém nomes e CNS: documento de uso restrito.${lista.total > mostrados ? ` Mostrando ${fmt(mostrados)}; a lista completa sai no XLSX.` : ''}</p>
       ${lista.grupos.map(corpoGrupo).join('')}`;
     })() : '';
-    w.document.open();
-    w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo())}</title><style>
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo())}</title><style>
       @page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#173143;font-size:10px}
       header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #13334c;padding-bottom:8px;margin-bottom:10px}
       header img{max-height:46px;max-width:160px}.logo-vazio{width:120px;height:40px;border:1px dashed #9db3bd;color:#6b8291;font-size:9px;display:flex;align-items:center;justify-content:center}
@@ -446,8 +448,9 @@ export function iniciarRelatorios(ctx: Contexto) {
       <p class="nota">${esc($('relQualidade').textContent)}</p>
       ${anexo}
       <footer>Fonte: CNES (Elasticnes) · ${esc(SETOR)} · ${Object.entries(car).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ')}</footer>
-      <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>`);
-    w.document.close();
+      <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>`;
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); return; }
+    void salvarArquivo(`relatorio_${titulo().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'cnes'}.html`, html, 'text/html');
   }
 
   // logotipo
@@ -467,11 +470,7 @@ export function iniciarRelatorios(ctx: Contexto) {
   $('relLogoRemover').addEventListener('click', () => { try { localStorage.removeItem(CHAVE_LOGO); } catch { /* */ } desenharLogo(); });
 
   function aviso(t: string) { $('relAvisos').insertAdjacentHTML('afterbegin', `<div class="alerta">${esc(t)}</div>`); }
-  function baixarArquivo(nome: string, bytes: Uint8Array, tipo: string) {
-    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: tipo }));
-    const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }
+  function baixarArquivo(nome: string, bytes: Uint8Array, tipo: string) { void salvarArquivo(nome, bytes, tipo); }
 
   popularModelos(); desenharMontagem(); desenharLogo();
 
@@ -497,7 +496,7 @@ export function iniciarRelatorios(ctx: Contexto) {
         return true;
       }
       if (m.tipo === 'listaNominal') {
-        if (pdfPendente && m.id === pdfPendente.id) { const p = pdfPendente; pdfPendente = null; if (!p.w.closed) escreverPdf(p.w, m as never); }
+        if (pdfPendente && m.id === pdfPendente.id) { const p = pdfPendente; pdfPendente = null; if (!p.w?.closed) escreverPdf(p.w, m as never); }
         return true;
       }
       if (m.tipo === 'detalhe') {
