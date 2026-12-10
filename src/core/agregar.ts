@@ -198,3 +198,43 @@ export function filtrarProfissionais(ps: ProfissionalLinha[], f: FiltroProfissio
     (!f.vinculo || p.tiposVinculo.split(', ').includes(f.vinculo)) &&
     (!q || p.nome.toLowerCase().includes(q) || (qd.length >= 4 && p.cns.includes(qd))));
 }
+
+// ---------- Tela Unidades ----------
+
+export interface UnidadeLinha {
+  comp: string; cnes: string; nome: string; municipio: string; sigla: string; regional: string; naTabela: boolean;
+  tipo: string; fonte: string; confianca: string; motivo: string;
+  equipes: number; equipesPendentes: number; profissionais: number; ch: number; siglasEquipe: string;
+}
+
+export function listaUnidades(ls: Linha[]): UnidadeLinha[] {
+  const g = new Map<string, Linha[]>();
+  for (const l of ls) { const k = `${l.comp}|${l.cnes}`; if (!g.has(k)) g.set(k, []); g.get(k)!.push(l); }
+  const out: UnidadeLinha[] = [];
+  for (const rs of g.values()) {
+    const l = rs[0];
+    const eqs = new Map<string, string>();
+    for (const r of rs) if (r.chaveEquipe) eqs.set(r.chaveEquipe, r.cheq);
+    const vinc = new Map<string, number>();
+    for (const r of rs) vinc.set(`${r.cns}|${r.codCbo}|${r.vinRaw}|${r.ch}`, r.ch);
+    out.push({
+      comp: l.comp, cnes: l.cnes, nome: l.nome, municipio: l.municipio, sigla: l.sigla, regional: l.regional, naTabela: l.regional !== AC,
+      tipo: l.tip, fonte: l.tipFonte, confianca: l.tipConfianca, motivo: l.tipMotivo,
+      equipes: eqs.size, equipesPendentes: [...eqs.values()].filter((s) => s === AC).length,
+      profissionais: new Set(rs.map((r) => r.cns).filter(Boolean)).size,
+      ch: [...vinc.values()].reduce((a, b) => a + b, 0),
+      siglasEquipe: [...new Set(rs.map((r) => r.eq).filter((e) => e !== 'SEM EQUIPE' && e !== AC))].sort().join(', '),
+    });
+  }
+  return out.sort((a, b) => a.municipio.localeCompare(b.municipio, 'pt-BR') || (a.naTabela ? a.sigla : a.nome).localeCompare(b.naTabela ? b.sigla : b.nome, 'pt-BR'));
+}
+
+export interface FiltroUnidades { alerta?: 'fora' | 'tipo' | 'baixa' | ''; regional?: string; tipo?: string; busca?: string }
+
+export function filtrarUnidades(us: UnidadeLinha[], f: FiltroUnidades): UnidadeLinha[] {
+  const q = (f.busca ?? '').trim().toLowerCase();
+  return us.filter((u) =>
+    (!f.alerta || (f.alerta === 'fora' ? !u.naTabela : f.alerta === 'tipo' ? u.tipo === AC : u.confianca === 'BAIXA')) &&
+    (!f.regional || u.regional === f.regional) && (!f.tipo || u.tipo === f.tipo) &&
+    (!q || [u.cnes, u.nome, u.sigla, u.municipio].join(' ').toLowerCase().includes(q)));
+}

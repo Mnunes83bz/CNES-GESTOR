@@ -1,13 +1,16 @@
 // Roda fora da tela: lê os arquivos, classifica e responde às consultas das telas.
 // A tela nunca recebe as 97 mil linhas; recebe só os números de que precisa.
 import Papa from 'papaparse';
-import { CONFIG_PADRAO } from '../config/padrao';
-import { filtrarEquipes, filtrarProfissionais, LIMITE_APS, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
+import { CONFIG_PADRAO, type Config } from '../config/padrao';
+import { importarRegional } from '../core/regional';
+import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 
-const cfg = CONFIG_PADRAO;
+let cfg: Config = CONFIG_PADRAO;
+let cabBase: string[] = [];
+let todasBase: string[][] = [];
 let linhas: Linha[] = [];
 
 const post = (m: unknown) => (self as unknown as Worker).postMessage(m);
@@ -77,6 +80,7 @@ async function carregar(arquivos: File[]) {
 
   passo('classificação', 0, 1);
   const t1 = performance.now();
+  cabBase = cab; todasBase = todas;
   const r = processar(cab, todas, cfg);
   linhas = r.linhas;
   const tClass = performance.now() - t1;
@@ -157,6 +161,25 @@ function exportarProfissionais(escopo: Escopo, comp: string, f: FiltroProfission
   return { bytes, nome: `profissionais_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
+function exportarUnidades(escopo: Escopo, comp: string, f: FiltroUnidades) {
+  const us = filtrarUnidades(listaUnidades(linhasDoEscopo(linhas, escopo, comp, cfg)), f);
+  const filtros = [f.alerta === 'fora' && 'fora da Regional_TAB', f.alerta === 'tipo' && 'tipo à classificar', f.alerta === 'baixa' && 'classificadas só pelo nome', f.regional && `regional ${f.regional}`, f.tipo && `tipo ${f.tipo}`, f.busca && `busca "${f.busca}"`].filter(Boolean);
+  const bytes = gerarXlsx([{
+    nome: 'Unidades', titulo: 'Unidades: tipo, equipes e profissionais',
+    contexto: `${NOMES_ESCOPO[escopo]} · competência ${competenciaExibicao(comp)} · ${us.length} unidades${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''}`,
+    cabecalho: ['Competência', 'Município', 'CNES', 'Nome fantasia', 'Sigla', 'Regional', 'Na Regional_TAB', 'Tipo de unidade', 'Fonte da classificação', 'Confiança', 'Motivo', 'Tipos de equipe', 'Equipes', 'Equipes à classificar', 'Profissionais', 'Carga horária total (h)'],
+    linhas: us.map((u) => [competenciaExibicao(u.comp), u.municipio, u.cnes, u.nome, u.naTabela ? u.sigla : '', u.naTabela ? u.regional : '', u.naTabela ? 'Sim' : 'Não', u.tipo, u.fonte, u.confianca, u.motivo, u.siglasEquipe, u.equipes, u.equipesPendentes, u.profissionais, u.ch]),
+  }]);
+  return { bytes, nome: `unidades_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
+}
+
+function reprocessar() {
+  if (!todasBase.length) return;
+  const t = performance.now();
+  linhas = processar(cabBase, todasBase, cfg).linhas;
+  post({ tipo: 'reprocessado', ms: Math.round(performance.now() - t) });
+}
+
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
@@ -171,6 +194,23 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.tipo === 'equipe') {
       const ms = membrosDe(linhas, m.chave);
       post({ tipo: 'equipe', chave: m.chave, membros: ms.map((l) => ({ prof: l.prof, cns: l.cns, cat: ROTULO_CAT[l.cat] ?? l.cat, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vinRaw: l.vinRaw, vin: l.vin, ch: l.ch })) });
+    } else if (m.tipo === 'regional') {
+      cfg = { ...CONFIG_PADRAO, regional: m.lista };
+      reprocessar();
+    } else if (m.tipo === 'importarRegional') {
+      const texto = new TextDecoder('utf-8').decode(await (m.arquivo as File).arrayBuffer()).replace(/^\uFEFF/, '');
+      const aoa = Papa.parse<string[]>(texto, { skipEmptyLines: true }).data;
+      post({ tipo: 'regionalImportada', ...importarRegional(aoa), nome: (m.arquivo as File).name });
+    } else if (m.tipo === 'unidades') {
+      post({ tipo: 'unidades', id: m.id, unidades: listaUnidades(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg)) });
+    } else if (m.tipo === 'unidade') {
+      const ls = linhas.filter((l) => l.cnes === m.cnes && (!m.comp || l.comp === m.comp));
+      const porCat: Record<string, number> = {};
+      for (const c of new Map(ls.filter((l) => l.cns).map((l) => [l.cns, l.cat])).values()) porCat[ROTULO_CAT[c] ?? c] = (porCat[ROTULO_CAT[c] ?? c] ?? 0) + 1;
+      post({ tipo: 'unidade', cnes: m.cnes, equipes: listaEquipes(ls).map((e) => ({ equipe: e.equipe, ine: e.ine, sigla: e.sigla, situacao: e.situacao, membros: e.membros, ch: e.ch })), categorias: Object.entries(porCat).sort((a, b) => b[1] - a[1]) });
+    } else if (m.tipo === 'exportarUnidades') {
+      const { bytes, nome } = exportarUnidades(m.escopo as Escopo, m.comp, m.filtro);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'profissionais') {
       post({ tipo: 'profissionais', id: m.id, profissionais: profissionaisDo(m.escopo as Escopo, m.comp) });
     } else if (m.tipo === 'profissional') {

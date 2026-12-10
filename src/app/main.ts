@@ -1,6 +1,8 @@
 // Tela. Toda conta pesada fica no worker; aqui só se desenha o que ele devolve.
-import type { EquipeLinha, FiltroEquipes, FiltroProfissionais, Painel, ProfissionalLinha } from '../core/agregar';
-import { filtrarEquipes, filtrarProfissionais } from '../core/agregar';
+import type { EquipeLinha, FiltroEquipes, FiltroProfissionais, FiltroUnidades, Painel, ProfissionalLinha, UnidadeLinha } from '../core/agregar';
+import { filtrarEquipes, filtrarProfissionais, filtrarUnidades } from '../core/agregar';
+import { AC, CONFIG_PADRAO } from '../config/padrao';
+import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -19,7 +21,7 @@ interface Pronto {
   tempos: { leitura: number; classificacao: number; total: number };
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -37,6 +39,12 @@ const estado = {
   pedidoPr: 0,
   filtroPr: {} as FiltroProfissionais,
   paginaPr: 0,
+  unids: null as UnidadeLinha[] | null,
+  pedidoUn: 0,
+  filtroUn: {} as FiltroUnidades,
+  paginaUn: 0,
+  regional: [] as Unidade[],
+  regionalInfo: '',
 };
 
 // ---------- navegação ----------
@@ -49,6 +57,7 @@ function abrir(p: Pagina) {
   $('pagDashboard').classList.toggle('oculto', p !== 'dashboard');
   $('pagEquipes').classList.toggle('oculto', p !== 'equipes');
   $('pagProfissionais').classList.toggle('oculto', p !== 'profissionais');
+  $('pagUnidades').classList.toggle('oculto', p !== 'unidades');
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
   window.scrollTo({ top: 0 });
 }
@@ -106,16 +115,14 @@ function desenharImportado(p: Pronto) {
   // controles do painel
   $<HTMLSelectElement>('selComp').innerHTML = p.competencias.map((c) => `<option value="${esc(c)}">${esc(competenciaExibicao(c))}</option>`).join('') || '<option value="">—</option>';
   estado.comp = p.competencias[0] ?? '';
-  pedirPainel();
-  pedirEquipes();
-  pedirProfs();
+  pedirTudo();
 }
 $('btnIrDashboard').addEventListener('click', () => abrir('dashboard'));
 
 // ---------- dashboard ----------
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
-$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); pedirProfs(); });
-$<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirPainel(); pedirEquipes(); pedirProfs(); });
+$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirTudo(); });
+$<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirTudo(); });
 let timerBusca = 0;
 $<HTMLInputElement>('buscaEquipe').addEventListener('input', (e) => {
   clearTimeout(timerBusca);
@@ -214,6 +221,7 @@ function desenharEquipes() {
 
   const semSit = filtrarEquipes(es, { ...f, situacao: undefined });
   const n = (sit: string) => filtrarEquipes(semSit, { situacao: sit }).length;
+  if (f.situacao && !n(f.situacao)) f.situacao = undefined;
   const chips: [string, string, number][] = [['', 'Todas', semSit.length], ['CLASSIFICADA', 'Classificadas', n('CLASSIFICADA')], ['À CLASSIFICAR', 'À classificar', n('À CLASSIFICAR')], ['NÃO AVALIADA (fora da APS)', 'Fora da APS', n('NÃO AVALIADA (fora da APS)')]];
   $('eqResumo').innerHTML = chips.filter(([v, , q]) => !v || q).map(([v, r, q]) => `<button type="button" class="chip" data-situacao="${esc(v)}" aria-pressed="${(f.situacao ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
 
@@ -263,11 +271,11 @@ $('btnExportarEquipes').addEventListener('click', () => {
   const b = $<HTMLButtonElement>('btnExportarEquipes'); b.disabled = true; b.textContent = 'Gerando…';
   worker.postMessage({ tipo: 'exportarEquipes', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtro });
 });
-function baixar(nome: string, bytes: Uint8Array) {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+function baixar(nome: string, bytes: Uint8Array, tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: tipo }));
   const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  for (const id of ['btnExportarEquipes', 'btnExportarProf']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
+  for (const id of ['btnExportarEquipes', 'btnExportarProf', 'btnExportarUnid']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
 }
 
 // ---------- profissionais ----------
@@ -345,6 +353,148 @@ $('btnExportarProf').addEventListener('click', () => {
   worker.postMessage({ tipo: 'exportarProfissionais', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtroPr });
 });
 
+// ---------- Regional_TAB (guardada neste navegador) ----------
+const CHAVE_REG = 'cnesGestor.regional.v1', CHAVE_BKP = 'cnesGestor.regional.backup.v1';
+const lerJson = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : null; } catch { return null; } };
+const gravarJson = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+interface RegSalva { lista: Unidade[]; salvoEm: string; motivo: string }
+
+function iniciarRegional() {
+  const salva = lerJson<RegSalva>(CHAVE_REG);
+  estado.regional = salva?.lista?.length ? salva.lista : CONFIG_PADRAO.regional;
+  estado.regionalInfo = salva ? `${salva.motivo} em ${new Date(salva.salvoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : 'tabela padrão da versão 28';
+  worker.postMessage({ tipo: 'regional', lista: estado.regional });
+  desenharRegional();
+}
+function salvarRegional(lista: Unidade[], motivo: string, aviso?: string) {
+  const anterior: RegSalva = { lista: estado.regional, salvoEm: new Date().toISOString(), motivo: estado.regionalInfo };
+  const nova: RegSalva = { lista, salvoEm: new Date().toISOString(), motivo };
+  const ok = gravarJson(CHAVE_BKP, anterior) && gravarJson(CHAVE_REG, nova);
+  estado.regional = lista;
+  estado.regionalInfo = `${motivo} em ${new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}`;
+  worker.postMessage({ tipo: 'regional', lista });
+  desenharRegional();
+  avisoRegional((aviso ? aviso + ' ' : '') + (estado.pronto ? 'Reprocessando a base…' : '') + (ok ? '' : ' Atenção: o navegador não deixou guardar a tabela; ela vale só até fechar a página.'));
+}
+function desenharRegional() {
+  $('regStatus').textContent = `${fmt(estado.regional.length)} unidades · ${estado.regionalInfo} · guardada neste navegador`;
+  $('cfgUnidades').textContent = fmt(estado.regional.length);
+  $('btnRegDesfazer').classList.toggle('oculto', !lerJson<RegSalva>(CHAVE_BKP));
+  $('listaRegionais').innerHTML = [...new Set(estado.regional.map((u) => u.regional).filter(Boolean))].sort().map((r) => `<option value="${esc(r)}">`).join('');
+}
+function avisoRegional(t: string) { $('regAviso').textContent = t; $('regAviso').classList.toggle('oculto', !t.trim()); }
+
+$('btnRegExportar').addEventListener('click', () => {
+  const q = (v: string) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const csv = '\uFEFFCNES;Unidade;Regional;Sigla;Tipo\r\n' + estado.regional.map((u) => [u.cnes, u.unidade, u.regional, u.sigla, u.tipo ?? ''].map(q).join(';')).join('\r\n') + '\r\n';
+  baixar(`regional_tab_${new Date().toISOString().slice(0, 10)}.csv`, new TextEncoder().encode(csv), 'text/csv;charset=utf-8');
+});
+$('btnRegImportar').addEventListener('click', () => $<HTMLInputElement>('entradaRegional').click());
+$<HTMLInputElement>('entradaRegional').addEventListener('change', (e) => {
+  const i = e.target as HTMLInputElement; const a = i.files?.[0]; i.value = '';
+  if (!a) return;
+  if (!/\.csv$/i.test(a.name)) { avisoRegional('A Regional_TAB é importada em CSV (o mesmo formato do botão Exportar CSV).'); return; }
+  worker.postMessage({ tipo: 'importarRegional', arquivo: a });
+});
+$('btnRegDesfazer').addEventListener('click', () => {
+  const b = lerJson<RegSalva>(CHAVE_BKP); if (!b) return;
+  salvarRegional(b.lista, 'Alteração desfeita', 'A versão anterior da tabela foi restaurada.');
+});
+$('btnRegPadrao').addEventListener('click', () => salvarRegional(CONFIG_PADRAO.regional, 'Tabela padrão restaurada', 'A tabela padrão foi restaurada; a anterior pode ser recuperada em “Desfazer”.'));
+
+// ---------- unidades ----------
+function pedirUnidades() {
+  if (!estado.pronto) return;
+  estado.pedidoUn++;
+  worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
+}
+function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); }
+
+function desenharUnidades() {
+  const us = estado.unids; if (!us) return;
+  $('unVazio').classList.add('oculto'); $('unConteudo').classList.remove('oculto');
+  ($('btnExportarUnid') as HTMLButtonElement).disabled = false;
+  $('unSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  const f = estado.filtroUn;
+  f.regional = opcoes('uRegional', [...new Set(us.filter((u) => u.naTabela).map((u) => u.regional))].sort(), 'Todas', f.regional);
+  f.tipo = opcoes('uTipo', [...new Set(us.map((u) => u.tipo))].sort(), 'Todos', f.tipo);
+  $<HTMLInputElement>('uBusca').value = f.busca ?? '';
+  const base = filtrarUnidades(us, { ...f, alerta: '' });
+  const n = (a: FiltroUnidades['alerta']) => filtrarUnidades(base, { alerta: a }).length;
+  if (f.alerta && !n(f.alerta)) f.alerta = undefined; // o alerta ativo deixou de existir (ex.: depois de cadastrar a unidade)
+  const fora = filtrarUnidades(us, { alerta: 'fora' }).length;
+  $('contadorUnid').textContent = fmt(fora); $('contadorUnid').classList.toggle('oculto', !fora || estado.escopo !== 'rede');
+  $('unResumo').innerHTML = ([['', 'Todas', base.length], ['fora', 'Fora da Regional_TAB', n('fora')], ['tipo', 'Tipo à classificar', n('tipo')], ['baixa', 'Classificadas só pelo nome', n('baixa')]] as [string, string, number][])
+    .filter(([v, , q]) => !v || q).map(([v, r, q]) => `<button type="button" class="chip" data-alerta-un="${v}" aria-pressed="${(f.alerta ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
+  const lista = filtrarUnidades(us, f);
+  const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
+  estado.paginaUn = Math.min(estado.paginaUn, paginas - 1);
+  const pag = lista.slice(estado.paginaUn * POR_PAGINA, (estado.paginaUn + 1) * POR_PAGINA);
+  const seloTipo = (u: UnidadeLinha) => u.tipo === AC ? '<span class="selo pend">À classificar</span>' : `<b>${esc(u.tipo)}</b>`;
+  $('tabelaUnid').innerHTML = `<thead><tr><th>Município</th><th>CNES</th><th>Unidade</th><th>Regional</th><th>Tipo</th><th>Fonte</th><th>Equipes</th><th>Profissionais</th><th>Carga</th></tr></thead><tbody>`
+    + pag.map((u) => `<tr><td>${esc(u.municipio)}</td><td class="num">${esc(u.cnes)}</td><td><button type="button" class="link" data-cnes="${esc(u.cnes)}">${esc(u.naTabela ? u.sigla : u.nome)}</button>${u.naTabela ? `<br><small class="sub">${esc(u.nome)}</small>` : ''}</td><td>${u.naTabela ? esc(u.regional) : '<span class="selo fora">fora da tabela</span>'}</td><td>${seloTipo(u)}</td><td><small>${esc(u.fonte)}${u.confianca && u.confianca !== '—' ? ` · ${esc(u.confianca.toLowerCase())}` : ''}</small></td><td class="num">${u.equipes}${u.equipesPendentes ? ` <span class="selo pend">${u.equipesPendentes} pend.</span>` : ''}</td><td class="num">${fmt(u.profissionais)}</td><td class="num">${fmt(u.ch)}h</td></tr>`).join('')
+    + (pag.length ? '' : '<tr><td colspan="9" class="sub">Nenhuma unidade com esses filtros.</td></tr>') + '</tbody>';
+  $('unContagem').textContent = lista.length ? `${fmt(estado.paginaUn * POR_PAGINA + 1)}–${fmt(estado.paginaUn * POR_PAGINA + pag.length)} de ${fmt(lista.length)} unidades` : '0 unidades';
+  ($('unAnterior') as HTMLButtonElement).disabled = estado.paginaUn === 0;
+  ($('unProxima') as HTMLButtonElement).disabled = estado.paginaUn >= paginas - 1;
+}
+const mudarFiltroUn = (k: keyof FiltroUnidades, v: string) => { (estado.filtroUn as Record<string, string | undefined>)[k] = v || undefined; estado.paginaUn = 0; desenharUnidades(); };
+$('uRegional').addEventListener('change', (e) => mudarFiltroUn('regional', (e.target as HTMLSelectElement).value));
+$('uTipo').addEventListener('change', (e) => mudarFiltroUn('tipo', (e.target as HTMLSelectElement).value));
+let timerU = 0;
+$('uBusca').addEventListener('input', (e) => { clearTimeout(timerU); const v = (e.target as HTMLInputElement).value; timerU = window.setTimeout(() => mudarFiltroUn('busca', v), 150); });
+$('btnLimparUnid').addEventListener('click', () => { estado.filtroUn = {}; estado.paginaUn = 0; desenharUnidades(); });
+$('unResumo').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-alerta-un]'); if (b) mudarFiltroUn('alerta', b.dataset.alertaUn ?? ''); });
+$('unAnterior').addEventListener('click', () => { estado.paginaUn--; desenharUnidades(); });
+$('unProxima').addEventListener('click', () => { estado.paginaUn++; desenharUnidades(); });
+$('btnExportarUnid').addEventListener('click', () => {
+  const b = $<HTMLButtonElement>('btnExportarUnid'); b.disabled = true; b.textContent = 'Gerando…';
+  worker.postMessage({ tipo: 'exportarUnidades', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtroUn });
+});
+
+const dlgU = $<HTMLDialogElement>('dlgUnid');
+$<HTMLSelectElement>('rTipo').insertAdjacentHTML('beforeend', TIPOS_UNIDADE.map((t) => `<option value="${t}">${t}</option>`).join(''));
+let unidadeAberta: UnidadeLinha | null = null;
+$('dlgUnidFechar').addEventListener('click', () => dlgU.close());
+$('tabelaUnid').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cnes]'); if (!b) return;
+  const u = estado.unids?.find((x) => x.cnes === b.dataset.cnes); if (!u) return;
+  unidadeAberta = u;
+  const reg = estado.regional.find((r) => r.cnes === u.cnes);
+  $('dlgUnidTitulo').textContent = u.naTabela ? `${u.sigla} · ${u.nome}` : u.nome;
+  $('dlgUnidSub').textContent = `CNES ${u.cnes} · ${u.municipio} · ${u.tipo === AC ? 'tipo à classificar' : 'tipo ' + u.tipo} · ${fmt(u.profissionais)} profissionais · ${u.equipes} equipes`;
+  $('dlgUnidMotivo').textContent = `Classificação: ${u.fonte}${u.confianca && u.confianca !== '—' ? ` (confiança ${u.confianca.toLowerCase()})` : ''}. ${u.motivo}.`;
+  $<HTMLInputElement>('rUnidade').value = reg?.unidade ?? u.nome;
+  $<HTMLInputElement>('rSigla').value = reg?.sigla ?? '';
+  $<HTMLInputElement>('rRegional').value = reg?.regional ?? '';
+  $<HTMLSelectElement>('rTipo').value = reg?.tipo ?? '';
+  $('rSalvar').textContent = reg ? 'Salvar alterações' : 'Cadastrar na Regional_TAB';
+  $('rRemover').classList.toggle('oculto', !reg);
+  $('dlgUnidEquipes').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>'; $('dlgUnidCats').innerHTML = '';
+  dlgU.showModal();
+  worker.postMessage({ tipo: 'unidade', cnes: u.cnes, comp: estado.comp });
+});
+$('formRegional').addEventListener('submit', (e) => {
+  e.preventDefault(); if (!unidadeAberta) return;
+  const u = limparUnidade({ cnes: unidadeAberta.cnes, unidade: $<HTMLInputElement>('rUnidade').value, sigla: $<HTMLInputElement>('rSigla').value, regional: $<HTMLInputElement>('rRegional').value, tipo: $<HTMLSelectElement>('rTipo').value });
+  if (!u) return;
+  const existe = estado.regional.some((r) => r.cnes === u.cnes);
+  salvarRegional(existe ? estado.regional.map((r) => (r.cnes === u.cnes ? u : r)) : [...estado.regional, u], existe ? `${u.sigla} alterada` : `${u.sigla} cadastrada`, existe ? `${u.sigla} foi alterada na Regional_TAB.` : `${u.sigla} foi cadastrada na Regional_TAB.`);
+  dlgU.close();
+});
+$('rRemover').addEventListener('click', () => {
+  if (!unidadeAberta) return;
+  const r = estado.regional.find((x) => x.cnes === unidadeAberta!.cnes);
+  salvarRegional(estado.regional.filter((x) => x.cnes !== unidadeAberta!.cnes), `${r?.sigla ?? unidadeAberta.cnes} removida`, `${r?.sigla ?? unidadeAberta.cnes} foi removida da Regional_TAB; é possível desfazer.`);
+  dlgU.close();
+});
+function desenharUnidade(m: { equipes: { equipe: string; ine: string; sigla: string; situacao: string; membros: number; ch: number }[]; categorias: [string, number][] }) {
+  $('dlgUnidEquipes').innerHTML = m.equipes.length
+    ? `<thead><tr><th>Equipe</th><th>INE</th><th>Tipo</th><th>Situação</th><th>Membros</th><th>Carga</th></tr></thead><tbody>` + m.equipes.map((e) => `<tr><td>${esc(e.equipe)}</td><td class="num">${esc(e.ine)}</td><td>${esc(e.sigla)}</td><td>${e.situacao === AC ? '<span class="selo pend">À classificar</span>' : esc(e.situacao)}</td><td class="num">${e.membros}</td><td class="num">${fmt(e.ch)}h</td></tr>`).join('') + '</tbody>'
+    : '<tbody><tr><td class="sub">Nenhuma equipe nesta unidade.</td></tr></tbody>';
+  $('dlgUnidCats').innerHTML = m.categorias.map(([c, n]) => `<li><span>${esc(c)}</span><b>${fmt(n)}</b></li>`).join('');
+}
+
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
@@ -355,9 +505,17 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'equipe') desenharMembros(m.membros);
   else if (m.tipo === 'profissionais' && m.id === estado.pedidoPr) { estado.profs = m.profissionais; desenharProfs(); }
   else if (m.tipo === 'profissional') desenharVinculos(m.vinculos);
+  else if (m.tipo === 'unidades' && m.id === estado.pedidoUn) { estado.unids = m.unidades; desenharUnidades(); }
+  else if (m.tipo === 'unidade') desenharUnidade(m);
+  else if (m.tipo === 'reprocessado') { pedirTudo(); avisoRegional(`${$('regAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(m.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); }
+  else if (m.tipo === 'regionalImportada') {
+    if (!m.unidades.length) avisoRegional(`Nenhuma unidade válida em ${m.nome}. Confira se há uma coluna CNES.`);
+    else salvarRegional(m.unidades, `Importada de ${m.nome}`, `${fmt(m.unidades.length)} unidades importadas${m.ignoradas ? `, ${m.ignoradas} linhas sem CNES ignoradas` : ''}${m.duplicadas ? `, ${m.duplicadas} CNES repetidos (ficou a última linha)` : ''}. A tabela anterior pode ser recuperada em “Desfazer”.`);
+  }
   else if (m.tipo === 'arquivo') baixar(m.nome, m.bytes);
   else if (m.tipo === 'erro') { mostrarErro('Não foi possível processar: ' + m.mensagem); $('dashCarregando').classList.add('oculto'); }
 };
 worker.onerror = (e) => mostrarErro('Erro no processamento: ' + e.message);
 
+iniciarRegional();
 abrir('importar');

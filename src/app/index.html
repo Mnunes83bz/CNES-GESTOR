@@ -17,7 +17,7 @@
     <button type="button" data-pagina="dashboard"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Dashboard</span></button>
     <button type="button" data-pagina="importar"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>Importar e processar</span></button>
     <button type="button" data-pagina="equipes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>Equipes</span><span class="contador oculto" id="contadorEquipes"></span></button>
-    <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="breve">em breve</span></button>
+    <button type="button" data-pagina="unidades"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="contador oculto" id="contadorUnid"></span></button>
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span><span class="breve">em breve</span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="breve">em breve</span></button>
@@ -70,7 +70,7 @@
       <div class="cartao escuro">
         <h2>Configuração em uso</h2>
         <div style="font-size:28px;font-weight:700">v1</div>
-        <p style="margin:4px 0 0;font-size:13px;line-height:1.5">76 unidades na Regional_TAB · vínculos classificados pelo código do CNES · decisões da GTIR de 07/12/2026.</p>
+        <p style="margin:4px 0 0;font-size:13px;line-height:1.5"><span id="cfgUnidades">76</span> unidades na Regional_TAB · vínculos classificados pelo código do CNES · decisões da GTIR de 07/12/2026.</p>
       </div>
       <div class="cartao">
         <h2>Privacidade</h2>
@@ -147,6 +147,39 @@
     </section>
   </div>
 </section>
+
+<!-- UNIDADES -->
+<section id="pagUnidades" class="oculto" style="display:flex;flex-direction:column;gap:20px">
+  <div class="cabecalho"><div><h1>Unidades</h1><p class="sub" id="unSub">Nenhuma base carregada</p></div></div>
+  <div class="cartao" id="cartaoRegional">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+      <div><h2>Regional_TAB</h2><p class="sub" id="regStatus" style="margin:4px 0 0"></p></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn fantasma" id="btnRegExportar">Exportar CSV</button>
+        <button type="button" class="btn fantasma" id="btnRegImportar">Importar CSV</button>
+        <button type="button" class="btn fantasma oculto" id="btnRegDesfazer">Desfazer última alteração</button>
+        <button type="button" class="btn fantasma" id="btnRegPadrao">Restaurar padrão</button>
+        <input type="file" id="entradaRegional" accept=".csv" hidden>
+      </div>
+    </div>
+    <p class="sub oculto" id="regAviso" role="status" style="margin:10px 0 0"></p>
+  </div>
+  <div class="vazio" id="unVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para ver as unidades.</div>
+  <div id="unConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <div class="chips" id="unResumo" role="group" aria-label="Alertas"></div>
+    <div class="cartao filtros">
+      <label>Regional<select id="uRegional"></select></label>
+      <label>Tipo de unidade<select id="uTipo"></select></label>
+      <label class="largo">Buscar<input type="search" id="uBusca" placeholder="CNES, nome, sigla ou município"></label>
+      <button type="button" class="btn fantasma" id="btnLimparUnid">Limpar</button>
+      <button type="button" class="btn" id="btnExportarUnid" disabled>Exportar XLSX</button>
+    </div>
+    <section class="cartao">
+      <div class="tabela-caixa"><table id="tabelaUnid"></table></div>
+      <div class="paginacao"><span class="sub" id="unContagem"></span><span><button type="button" class="btn fantasma" id="unAnterior">Anterior</button> <button type="button" class="btn fantasma" id="unProxima">Próxima</button></span></div>
+    </section>
+  </div>
+</section>
 </main>
 </div>
 <dialog id="dlgEquipe" aria-labelledby="dlgTitulo">
@@ -158,6 +191,23 @@
   <div class="dlg-topo"><div><h2 id="dlgProfTitulo"></h2><p class="sub" id="dlgProfSub"></p></div><button type="button" class="btn fantasma" id="dlgProfFechar">Fechar</button></div>
   <div class="alerta oculto" id="dlgProfAlerta"></div>
   <div class="tabela-caixa"><table id="dlgProfTabela"></table></div>
+</dialog>
+<dialog id="dlgUnid" aria-labelledby="dlgUnidTitulo">
+  <div class="dlg-topo"><div><h2 id="dlgUnidTitulo"></h2><p class="sub" id="dlgUnidSub"></p></div><button type="button" class="btn fantasma" id="dlgUnidFechar">Fechar</button></div>
+  <p id="dlgUnidMotivo" class="sub" style="margin:0 0 14px"></p>
+  <form id="formRegional" class="cartao filtros" style="margin-bottom:16px">
+    <label>Nome na Regional_TAB<input type="text" id="rUnidade" required></label>
+    <label>Sigla<input type="text" id="rSigla" required></label>
+    <label>Regional<input type="text" id="rRegional" list="listaRegionais" required></label>
+    <label>Tipo de unidade<select id="rTipo"><option value="">Automático (pelo nome)</option></select></label>
+    <button type="submit" class="btn" id="rSalvar">Salvar na Regional_TAB</button>
+    <button type="button" class="btn fantasma oculto" id="rRemover">Remover da tabela</button>
+  </form>
+  <datalist id="listaRegionais"></datalist>
+  <div class="linha2">
+    <div style="flex:3 1 380px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Equipes</h2><div class="tabela-caixa"><table id="dlgUnidEquipes"></table></div></div>
+    <div style="flex:1 1 200px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Profissionais por categoria</h2><ul class="checagem" id="dlgUnidCats"></ul></div>
+  </div>
 </dialog>
 <script>/*JS*/</script>
 </body>

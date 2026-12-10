@@ -89,3 +89,5 @@ dialog::backdrop{background:rgba(19,51,76,.45)}
 #dlgMotivo{margin-bottom:14px}
 .selo.alerta{background:#fde8e4;color:#8c2a17}
 tr.fora-rede td{color:#4f6575}
+input[type=text]{font:inherit;font-size:14px;color:#173143;padding:9px 10px;border:1px solid #c9d9d4;border-radius:8px;background:#fff;min-height:40px}
+#dlgUnidEquipes{min-width:0}
