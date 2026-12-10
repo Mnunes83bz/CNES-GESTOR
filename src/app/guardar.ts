@@ -1,7 +1,7 @@
 // Guarda os extratos importados, compactados, para que a base volte sozinha ao abrir ou atualizar a página.
 // Versão de arquivo único (ONLINE = false): só no próprio navegador (IndexedDB). Nada sai do computador.
 // Versão online (ONLINE = true): no servidor da equipe; o IndexedDB vira um cache para não baixar de novo.
-import { gunzipSync, gzipSync } from 'fflate';
+import { Gunzip, gzipSync } from 'fflate';
 
 declare const ONLINE: boolean;
 const EM_LINHA = typeof ONLINE !== 'undefined' && ONLINE;
@@ -42,7 +42,33 @@ function transacao<T>(modo: IDBTransactionMode, fazer: (loja: IDBObjectStore) =>
 }
 
 export const compactar = (bytes: Uint8Array) => gzipSync(bytes, { level: 4 });
-export const descompactar = (bytes: Uint8Array) => gunzipSync(bytes);
+
+/** Teto do extrato descompactado: o maior extrato real (OUT/2026) tem 53 MB. O servidor usa o mesmo
+ *  teto (servidor/flask_app.py, TETO_DESCOMPACTADO). Protege contra um arquivo "bomba" vindo do servidor. */
+export const TETO_DESCOMPACTADO = 200 * 1024 * 1024;
+const MB = 1024 * 1024;
+
+export class ErroTeto extends Error {}
+
+/** Descompacta aos pedaços (Gunzip em streaming) e para assim que passar do teto, sem gastar a memória toda. */
+export function descompactar(bytes: Uint8Array, nome = 'O extrato', teto = TETO_DESCOMPACTADO): Uint8Array {
+  const partes: Uint8Array[] = [];
+  let total = 0;
+  const g = new Gunzip((pedaco) => {
+    total += pedaco.length;
+    if (total > teto) throw new ErroTeto(`${nome} passa de ${Math.round(teto / MB)} MB ao descompactar, mais do que qualquer extrato real do CNES. A leitura foi interrompida; apague esse arquivo da base e importe o extrato de novo.`);
+    partes.push(pedaco);
+  });
+  // Pedaços pequenos: cada um descompacta no máximo ~16 MB antes de o teto ser conferido.
+  const PASSO = 16 * 1024;
+  if (!bytes.length) g.push(bytes, true);
+  for (let i = 0; i < bytes.length; i += PASSO) g.push(bytes.subarray(i, i + PASSO), i + PASSO >= bytes.length);
+  if (partes.length === 1) return partes[0];
+  const saida = new Uint8Array(total);
+  let pos = 0;
+  for (const p of partes) { saida.set(p, pos); pos += p.length; }
+  return saida;
+}
 
 async function listarLocal(): Promise<ExtratoGuardado[]> {
   return (await transacao<ExtratoGuardado[]>('readonly', (l) => l.getAll() as IDBRequest<ExtratoGuardado[]>)) ?? [];
@@ -73,11 +99,14 @@ async function apagarLocal(): Promise<void> {
 
 interface MetaServidor { id: string; nome: string; caminho: string; competencias: string[]; tamanhoOriginal: number; importadoEm: string; versao: string }
 
+// Endereço do servidor e token da sessão: a tela manda para o worker logo que ele nasce.
 // O worker nasce de um blob: endereços relativos não funcionam lá, por isso o endereço completo.
-const api = (caminho: string) => `${self.location.origin}/api${caminho}`;
+let servidor = '', token = '';
+export function definirCredencial(base: string, t: string) { servidor = base || self.location.origin; token = t; }
+const api = (caminho: string) => `${servidor || self.location.origin}/api${caminho}`;
 
 async function pedir(caminho: string, init: RequestInit = {}): Promise<Response> {
-  const r = await fetch(api(caminho), { credentials: 'same-origin', ...init, headers: { 'X-CNES': '1', ...(init.headers ?? {}) } });
+  const r = await fetch(api(caminho), { credentials: 'omit', ...init, headers: { 'X-CNES': '1', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) } });
   if (!r.ok) {
     let msg = '';
     try { msg = (await r.json()).erro; } catch { /* resposta sem JSON */ }

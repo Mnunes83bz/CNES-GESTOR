@@ -7,14 +7,20 @@ const COMPARTILHADAS = new Set([
   'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
 ]);
 
+declare const SERVIDOR: string;
+/** Endereço do servidor da equipe (vazio = o mesmo site da tela). Definido no build pela variável CNES_SERVIDOR. */
+const BASE = SERVIDOR.replace(/\/$/, '');
+const CHAVE_TOKEN = 'cnesGestor.sessao';
+const lerToken = () => { try { return localStorage.getItem(CHAVE_TOKEN) || ''; } catch { return ''; } };
+
 interface Usuario { login: string; nome: string; admin: boolean; ativo: boolean; trocarSenha: boolean; criadoEm: string; ultimoAcesso: string | null }
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 async function api<T = Record<string, unknown>>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> {
-  const r = await fetch('/api' + caminho, {
-    method: metodo, credentials: 'same-origin',
-    headers: { 'X-CNES': '1', ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+  const r = await fetch(BASE + '/api' + caminho, {
+    method: metodo, credentials: 'omit',
+    headers: { 'X-CNES': '1', Authorization: `Bearer ${lerToken()}`, ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
   });
   let d: Record<string, unknown> = {};
@@ -71,7 +77,8 @@ function pedirLogin(): Promise<Usuario> {
       const b = f.querySelector('button')!; b.disabled = true;
       const fd = new FormData(f);
       try {
-        const { usuario } = await api<{ usuario: Usuario }>('/entrar', 'POST', { login: fd.get('login'), senha: fd.get('senha') });
+        const { usuario, token } = await api<{ usuario: Usuario; token: string }>('/entrar', 'POST', { login: fd.get('login'), senha: fd.get('senha') });
+        setOriginal.call(localStorage, CHAVE_TOKEN, token);
         ok(usuario);
       } catch (err) { f.querySelector('.erro')!.textContent = (err as Error).message; b.disabled = false; }
     });
@@ -92,7 +99,12 @@ function pedirNovaSenha(obrigatoria: boolean): Promise<void> {
       e.preventDefault();
       const fd = new FormData(f), erro = f.querySelector('.erro')!;
       if (fd.get('nova') !== fd.get('repita')) { erro.textContent = 'As duas senhas novas não conferem.'; return; }
-      try { await api('/senha', 'POST', { atual: fd.get('atual'), nova: fd.get('nova') }); f.parentElement!.remove(); ok(); }
+      try {
+        const { token } = await api<{ token: string }>('/senha', 'POST', { atual: fd.get('atual'), nova: fd.get('nova') });
+        setOriginal.call(localStorage, CHAVE_TOKEN, token);
+        (globalThis as { __cnesCredencial?: { token: string } }).__cnesCredencial!.token = token;
+        f.parentElement!.remove(); ok();
+      }
       catch (err) { erro.textContent = (err as Error).message; }
     });
   });
@@ -126,7 +138,9 @@ function espelharConfig() {
     const lote = [...pendentes]; pendentes.clear();
     for (const [k, v] of lote) {
       try { await api(`/config/${encodeURIComponent(k)}`, 'PUT', { valor: v }); }
-      catch (err) { avisar(`A alteração não chegou ao servidor (${(err as Error).message}). Ela vale só neste navegador até você recarregar a página.`); }
+      catch (err) {
+        if ((err as { status?: number }).status === 401) { avisar('Sua sessão expirou. Recarregue a página e entre de novo; a última alteração não foi salva no servidor.'); continue; }
+        avisar(`A alteração não chegou ao servidor (${(err as Error).message}). Ela vale só neste navegador até você recarregar a página.`); }
     }
   };
   const marcar = (k: string, v: string | null) => { pendentes.set(k, v); clearTimeout(timer); timer = window.setTimeout(enviar, 400); };
@@ -145,6 +159,7 @@ function espelharConfig() {
 async function sair() {
   try { await api('/sair', 'POST'); } catch { /* sai do mesmo jeito */ }
   for (const k of COMPARTILHADAS) removeOriginal.call(localStorage, k);
+  removeOriginal.call(localStorage, CHAVE_TOKEN);
   // apaga a cópia local da base: em computador compartilhado, nada fica para trás
   await new Promise<void>((ok) => { const r = indexedDB.deleteDatabase('cnesGestor'); r.onsuccess = r.onerror = r.onblocked = () => ok(); });
   location.reload();
@@ -221,7 +236,8 @@ async function iniciar() {
   let usuario: Usuario | null = null;
   try { usuario = (await api<{ usuario: Usuario | null }>('/eu')).usuario; }
   catch { telaAcesso('<h1>CNES Gestor</h1><p class="sub">Não foi possível falar com o servidor. Confira a internet e recarregue a página.</p>'); return; }
-  if (!usuario) usuario = await pedirLogin();
+  (globalThis as { __cnesCredencial?: { servidor: string; token: string } }).__cnesCredencial = { servidor: BASE, token: lerToken() };
+  if (!usuario) { usuario = await pedirLogin(); (globalThis as { __cnesCredencial?: { token: string } }).__cnesCredencial!.token = lerToken(); }
   if (usuario.trocarSenha) { await pedirNovaSenha(true); usuario = { ...usuario, trocarSenha: false }; }
   try { await trazerConfig(); }
   catch (err) { telaAcesso(`<h1>CNES Gestor</h1><p class="sub">Não foi possível carregar as configurações da equipe: ${esc((err as Error).message)}. Recarregue a página.</p>`); return; }

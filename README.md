@@ -8,7 +8,7 @@ Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegado
 
 ## Versão online da equipe
 
-Além do arquivo único, há uma versão com login para a equipe usar a mesma base, hospedada no PythonAnywhere: `dist/online/index.html` (tela) e `servidor/flask_app.py` (servidor). Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
+Além do arquivo único, há uma versão com login para a equipe usar a mesma base: a tela em <https://mnunes83bz.github.io/CNES-GESTOR/> (GitHub Pages) e o servidor `servidor/flask_app.py` no PythonAnywhere, onde ficam os dados. Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
 
 ## Como usar
 
@@ -63,6 +63,7 @@ Requer Node.js 20 ou mais recente.
 ```bash
 npm install
 npm test               # testes
+python3 -m unittest discover -s testes/servidor   # testes do servidor (precisa do Flask)
 npm run typecheck      # checagem de tipos
 npm run build          # gera dist/CNES_Gestor_2.0.html
 npm run processar -- extrato.csv saida.json

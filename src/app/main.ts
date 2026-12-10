@@ -18,6 +18,9 @@ const fmt = (n: number) => n.toLocaleString('pt-BR');
 const pct = (a: number, b: number) => (b ? ((a / b) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%' : '—');
 
 const worker = new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER], { type: 'text/javascript' })));
+// Versão online: o worker precisa do endereço do servidor e do token para guardar e buscar a base.
+const credencial = (globalThis as { __cnesCredencial?: { servidor: string; token: string } }).__cnesCredencial;
+if (credencial) worker.postMessage({ tipo: 'credencial', ...credencial });
 
 interface Pronto {
   arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];

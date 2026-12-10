@@ -8,7 +8,7 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, list
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
-import { apagarTudo, compactar, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
+import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
 import { aplicarRegras, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
@@ -405,7 +405,8 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
-    if (m.tipo === 'arquivos') {
+    if (m.tipo === 'credencial') definirCredencial(m.servidor, m.token);
+    else if (m.tipo === 'arquivos') {
       const fs = (m.arquivos as File[]).map((a, i): Fonte => ({ nome: a.name, caminho: m.caminhos?.[i] || a.name, tamanho: a.size, bytes: async () => new Uint8Array(await a.arrayBuffer()) }));
       await carregar(fs, m.substituir);
     } else if (m.tipo === 'restaurar') {
@@ -414,7 +415,7 @@ self.onmessage = async (e: MessageEvent) => {
       if (!gs.length) { post({ tipo: 'semBaseGuardada' }); return; }
       gs.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
       post({ tipo: 'restaurando', arquivos: gs.length });
-      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes) })), true, true);
+      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes, `O arquivo guardado ${g.caminho}`) })), true, true);
       post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
     } else if (m.tipo === 'limpar') {
       try { await apagarTudo(); } catch (err) {
