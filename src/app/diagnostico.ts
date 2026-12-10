@@ -1,6 +1,7 @@
 // Tela Diagnóstico: mostra o que está sem classificação e deixa a GTIR criar regras
 // (vínculo, CBO e tipo de equipe) sem mexer no código. Toda regra mostra antes o que muda nos números.
 import { CONFIG_PADRAO } from '../config/padrao';
+import { salvarArquivo } from './salvar';
 import { CATEGORIAS, gravarRegra, limparRegra, NOME_TIPO_REGRA, TIPOS_VINCULO, type GrupoPendencia, type Impacto, type Regra, type TipoRegra } from '../core/regras';
 
 export interface Contexto {
@@ -91,9 +92,7 @@ export function iniciarDiagnostico(ctx: Contexto) {
   });
   $('btnRgExportar').addEventListener('click', () => {
     const json = JSON.stringify({ ferramenta: 'CNES Gestor 2.0', exportadoEm: new Date().toISOString(), regras: st.regras }, null, 2);
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = `regras_cnes_gestor_${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    void salvarArquivo(`regras_cnes_gestor_${new Date().toISOString().slice(0, 10)}.json`, json, 'application/json');
   });
   $('btnRgImportar').addEventListener('click', () => $<HTMLInputElement>('entradaRegras').click());
   $<HTMLInputElement>('entradaRegras').addEventListener('change', (e) => {

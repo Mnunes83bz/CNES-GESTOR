@@ -6,6 +6,7 @@ import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
 import { iniciarRelatorios } from './relatorios';
 import { iniciarDiagnostico } from './diagnostico';
 import { iniciarConfiguracoes } from './configuracoes';
+import { salvarArquivo } from './salvar';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -334,9 +335,7 @@ $('btnExportarEquipes').addEventListener('click', () => {
   worker.postMessage({ tipo: 'exportarEquipes', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtro });
 });
 function baixar(nome: string, bytes: Uint8Array, tipo = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: tipo }));
-  const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  void salvarArquivo(nome, bytes, tipo);
   for (const id of ['btnExportarEquipes', 'btnExportarProf', 'btnExportarUnid']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
   diagnostico.arquivoPronto();
 }

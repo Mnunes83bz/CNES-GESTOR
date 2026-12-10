@@ -2,6 +2,7 @@
 // cópia de segurança de tudo o que fica guardado no navegador e limpeza desses dados.
 import { AC, CONFIG_PADRAO, type Config } from '../config/padrao';
 import { limparUnidade } from '../core/regional';
+import { salvarArquivo } from './salvar';
 import { aplicarRegras, CATEGORIAS, importarRegras, NOME_TIPO_REGRA, type Regra, type TipoRegra } from '../core/regras';
 
 export interface Contexto {
@@ -220,9 +221,7 @@ export function iniciarConfiguracoes(ctx: Contexto) {
     for (const [k] of GUARDADOS) { const v = lerTexto(k); if (v) dados[k] = k === CHAVE_LOGO ? v : (() => { try { return JSON.parse(v); } catch { return undefined; } })(); }
     const copia = { ferramenta: 'CNES Gestor 2.0', tipo: 'copia-de-seguranca', geradaEm: new Date().toISOString(), dados };
     const bytes = new TextEncoder().encode(JSON.stringify(copia, null, 1));
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = `cnes-gestor_configuracoes_${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    void salvarArquivo(`cnes-gestor_configuracoes_${new Date().toISOString().slice(0, 10)}.json`, bytes, 'application/json');
   }
   $('cfExportar').addEventListener('click', exportarCopia);
   $('cfImportar').addEventListener('click', () => $<HTMLInputElement>('cfEntradaCopia').click());
