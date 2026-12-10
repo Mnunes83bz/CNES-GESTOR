@@ -313,6 +313,35 @@ export function detalhar(ls: Linha[], def: Definicao, rede: (l: Linha) => boolea
   return { colunas: ['Competência', 'Profissional', 'CNS', 'Unidade', 'Categoria', 'CBO', 'Vínculo', 'Equipe', 'INE', 'Carga (h)'], linhas, valor, explicacao: `${linhas.length} registros do CNES.`, temNomes: true };
 }
 
+/**
+ * Lista nominal de quem forma a tabela: um vínculo por linha (o mesmo vínculo em duas equipes aparece uma vez),
+ * com os valores dos campos de linhas e colunas, para anexar às exportações quando o usuário pede nomes.
+ */
+export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => boolean): { colunas: string[]; linhas: (string | number)[][] } {
+  const dims = [...def.linhas, ...def.colunas.filter((c) => !def.linhas.includes(c))];
+  const g = new Map<string, Linha>();
+  const equipes = new Map<string, Set<string>>();
+  for (const l of filtrar(ls, def, rede)) {
+    const r = rede(l);
+    const k = chaveVinc(l) + SEP + dims.map((c) => valorCampo(l, c, r)).join(SEP);
+    if (!g.has(k)) { g.set(k, l); equipes.set(k, new Set()); }
+    if (l.equipe) equipes.get(k)!.add(l.equipe);
+  }
+  const uni = (l: Linha) => (l.sigla !== AC ? l.sigla : l.nome);
+  // Colunas fixas; as que repetem um campo já usado na tabela saem.
+  const fixas: [string, CampoId | null, (l: Linha, k: string) => string | number][] = [
+    ['Competência', 'comp', (l) => competenciaExibicao(l.comp)], ['Profissional', null, (l) => l.prof], ['CNS', null, (l) => l.cns],
+    ['Unidade', 'unidade', uni], ['CBO', 'cbo', (l) => `${l.codCbo} ${l.descCbo}`.trim()], ['Vínculo', 'vinculo', (l) => l.vin],
+    ['Equipes', null, (_, k) => [...equipes.get(k)!].join(' | ')], ['Carga (h)', null, (l) => l.ch],
+  ];
+  const usadas = fixas.filter(([, c]) => !c || !dims.includes(c));
+  const linhas = [...g.entries()].map(([k, l]) => {
+    const r = rede(l);
+    return [...dims.map((c) => valorCampo(l, c, r)), ...usadas.map(([, , f]) => f(l, k))];
+  }).sort((a, b) => { for (let i = 0; i < dims.length + 2; i++) { const d = COLL.compare(String(a[i]), String(b[i])); if (d) return d; } return 0; });
+  return { colunas: [...dims.map((c) => ROTULO_CAMPO[c]), ...usadas.map(([n]) => n)], linhas };
+}
+
 // ---------- modelos prontos ----------
 
 export interface Modelo extends Definicao { id: string; nome: string; grupo: string; escopo?: 'rede' | 'alvo_estadual' | 'estadual'; descricao: string }

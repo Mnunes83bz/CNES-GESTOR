@@ -3,7 +3,7 @@
 import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
-import { aquecer, CAMPOS, combinar, cruzar, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
+import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
@@ -314,7 +314,7 @@ function cruzarTodas(p: PedidoRel): { r: ReturnType<typeof cruzar>; medidaCol: s
   return { r: c.r, medidaCol: c.medidaCol, origemCol: c.origemCol };
 }
 
-function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean }) {
+function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean; comNomes?: boolean }) {
   const ms = medidasDe(p.def), multi = ms.length > 1;
   const x = cruzarTodas(p).r;
   if (multi) { p = { ...p, percentual: 'valor', variacao: false }; }
@@ -353,6 +353,7 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
   ];
   const bytes = gerarXlsx([
     { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
+    ...(p.comNomes ? [(() => { const ln = listaNominal(baseRel(p), p.def, redeDe); return { nome: 'Profissionais', titulo: 'Profissionais que formam este relatório', contexto: `${ln.linhas.length} vínculos (o mesmo vínculo em duas equipes aparece uma vez) · ${contexto(p)} · contém nomes e CNS`, cabecalho: ln.colunas, linhas: ln.linhas }; })()] : []),
     { nome: 'Sobre este relatório', titulo: 'Como este relatório foi gerado', contexto: 'Informações para conferir e refazer o resultado', cabecalho: ['Item', 'Valor'], linhas: sobre },
   ]);
   return { bytes, nome: `relatorio_${norm(p.titulo).replace(/[^a-z0-9]+/g, '-').slice(0, 50)}_${usaTodasComps(p) ? 'todas' : p.comp}.xlsx` };
@@ -443,6 +444,9 @@ self.onmessage = async (e: MessageEvent) => {
       const tira = !m.comNomes && d.temNomes ? new Set([d.colunas.indexOf('Profissional'), d.colunas.indexOf('CNS')]) : new Set<number>();
       const bytes = gerarXlsx([{ nome: 'Detalhe', titulo: m.titulo, contexto: `${d.explicacao} ${contexto(m)}${tira.size ? ' · sem nomes e CNS' : ''}`, cabecalho: d.colunas.filter((_, i) => !tira.has(i)), linhas: d.linhas.map((r) => r.filter((_, i) => !tira.has(i))) }]);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome: `detalhe_${new Date().toISOString().slice(0, 10)}.xlsx`, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'listaNominal') {
+      const ln = listaNominal(baseRel(m), m.def, redeDe);
+      post({ tipo: 'listaNominal', id: m.id, colunas: ln.colunas, linhas: ln.linhas.slice(0, 5000), total: ln.linhas.length });
     } else if (m.tipo === 'exportarRelatorio') {
       const { bytes, nome } = exportarRelatorio(m);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);

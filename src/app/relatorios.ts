@@ -384,9 +384,21 @@ export function iniciarRelatorios(ctx: Contexto) {
   // ---------- exportação ----------
   $('relXlsx').addEventListener('click', () => {
     if (!st.res) return;
-    worker.postMessage({ tipo: 'exportarRelatorio', ...pedidoBase(), titulo: titulo(), percentual: st.op.percentual, carimbo: ctx.carimbo(), variacao: comVariacao(st.res) });
+    worker.postMessage({ tipo: 'exportarRelatorio', ...pedidoBase(), titulo: titulo(), percentual: st.op.percentual, carimbo: ctx.carimbo(), variacao: comVariacao(st.res), comNomes: $<HTMLInputElement>('relComNomes').checked });
   });
+  // PDF: a janela abre no clique (senão o navegador bloqueia); com a lista de nomes, o conteúdo chega depois do worker.
+  let pdfPendente: { w: Window; id: number } | null = null;
+  let pedidoLista = 0;
   $('relPdf').addEventListener('click', () => {
+    if (!st.res) return;
+    const w = window.open('', '_blank');
+    if (!w) { aviso('O navegador bloqueou a janela do PDF. Permita janelas pop-up para este arquivo.'); return; }
+    if (!$<HTMLInputElement>('relComNomes').checked) { escreverPdf(w, null); return; }
+    w.document.write('<p style="font-family:Arial">Montando a lista de profissionais…</p>');
+    pedidoLista++; pdfPendente = { w, id: pedidoLista };
+    worker.postMessage({ tipo: 'listaNominal', id: pedidoLista, ...pedidoBase() });
+  });
+  function escreverPdf(w: Window, lista: { colunas: string[]; linhas: (string | number)[][]; total: number } | null) {
     const r = st.res; if (!r) return;
     const logo = (() => { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } })();
     // O PDF leva todas as linhas: desenha sem paginação, copia e volta à página atual.
@@ -399,8 +411,10 @@ export function iniciarRelatorios(ctx: Contexto) {
       ? { rotulo: msP.map(rotMed).join(' e '), regra: msP.map((m) => `${rotMed(m)}: ${MEDIDAS.find((x) => x.id === m)!.regra}`).join(' ') }
       : MEDIDAS.find((m) => m.id === st.def.medida)!;
     const car = ctx.carimbo();
-    const w = window.open('', '_blank');
-    if (!w) { aviso('O navegador bloqueou a janela do PDF. Permita janelas pop-up para este arquivo.'); return; }
+    const anexo = lista ? `<h3 style="page-break-before:always;font-size:13px;margin:0 0 4px">Profissionais que formam este relatório</h3>
+      <p class="nota" style="margin:0 0 6px">${fmt(lista.total)} vínculos (o mesmo vínculo em duas equipes aparece uma vez). Contém nomes e CNS: documento de uso restrito.${lista.total > lista.linhas.length ? ` Mostrando os primeiros ${fmt(lista.linhas.length)}; a lista completa sai no XLSX.` : ''}</p>
+      <table><thead><tr>${lista.colunas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${lista.linhas.map((l) => `<tr>${l.map((v) => `<td${typeof v === 'number' ? ' class="cel"' : ''}>${esc(typeof v === 'number' ? fmt(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '';
+    w.document.open();
     w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo())}</title><style>
       @page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#173143;font-size:10px}
       header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #13334c;padding-bottom:8px;margin-bottom:10px}
@@ -415,10 +429,11 @@ export function iniciarRelatorios(ctx: Contexto) {
       ${tabela.outerHTML}
       <p class="nota"><b>Como é contado:</b> ${esc(med.regra)} ${r.sobreposicaoLinhas || r.sobreposicaoColunas ? 'Os totais são recontados; a soma das células pode ser maior que o total.' : ''}</p>
       <p class="nota">${esc($('relQualidade').textContent)}</p>
+      ${anexo}
       <footer>Fonte: CNES (Elasticnes) · ${esc(SETOR)} · ${Object.entries(car).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ')}</footer>
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>`);
     w.document.close();
-  });
+  }
 
   // logotipo
   function desenharLogo() {
@@ -463,6 +478,10 @@ export function iniciarRelatorios(ctx: Contexto) {
         const atual = st.def.filtros[c] ?? [];
         st.marcados = new Set(atual.length ? atual : st.valores.map(([v]) => v));
         desenharValores();
+        return true;
+      }
+      if (m.tipo === 'listaNominal') {
+        if (pdfPendente && m.id === pdfPendente.id) { const p = pdfPendente; pdfPendente = null; if (!p.w.closed) escreverPdf(p.w, m as never); }
         return true;
       }
       if (m.tipo === 'detalhe') {
