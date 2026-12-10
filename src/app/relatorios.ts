@@ -97,13 +97,18 @@ export function iniciarRelatorios(ctx: Contexto) {
   });
 
   // ---------- montagem ----------
+  // Um campo fica em Linhas ou em Colunas (não nos dois), e pode estar também em Filtros:
+  // ex.: CBO nas colunas e filtrado para mostrar só alguns códigos.
   const usados = () => new Set<CampoId>([...st.def.linhas, ...st.def.colunas, ...(Object.keys(st.def.filtros) as CampoId[])]);
+  const emEixo = () => new Set<CampoId>([...st.def.linhas, ...st.def.colunas]);
+  const emFiltro = () => new Set<CampoId>(Object.keys(st.def.filtros) as CampoId[]);
   function desenharMontagem() {
     const u = usados();
-    $('relPaleta').innerHTML = CAMPOS.map((c) => `<span class="campo ${u.has(c.id) ? 'usado' : ''}" draggable="true" data-campo="${c.id}"><small>${esc(c.grupo)}</small>${esc(c.rotulo)}</span>`).join('');
+    $('relPaleta').innerHTML = CAMPOS.map((c) => `<span class="campo ${emEixo().has(c.id) && emFiltro().has(c.id) ? 'usado' : ''}" draggable="true" data-campo="${c.id}"><small>${esc(c.grupo)}</small>${esc(c.rotulo)}</span>`).join('');
     const chip = (c: CampoId, z: Zona, k: number, n: number) => {
       const vals = z === 'filtros' ? st.def.filtros[c] ?? [] : [];
-      return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${c}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${c}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.join(', ')) : 'escolher valores'}</span>` : ''}`
+      return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${c}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${c}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.length > 3 ? `${vals.length} valores (${vals.slice(0, 2).join(', ')}…)` : vals.join(', ')) : 'escolher valores'}</span>` : ''}`
+        + (z !== 'filtros' ? `<button type="button" data-filtrar="${c}" class="${st.def.filtros[c]?.length ? 'filtrado' : ''}" aria-label="Filtrar valores de ${esc(ROTULO_CAMPO[c])}" title="${st.def.filtros[c]?.length ? `Filtrado: ${esc(st.def.filtros[c]!.join(', '))}` : 'Filtrar valores'}">⛉${st.def.filtros[c]?.length ? `<small>${st.def.filtros[c]!.length}</small>` : ''}</button>` : '')
         + (z !== 'filtros' && k > 0 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="-1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para antes">◀</button>` : '')
         + (z !== 'filtros' && k < n - 1 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para depois">▶</button>` : '')
         + `<button type="button" data-tirar="${c}" data-zona="${z}" aria-label="Tirar ${esc(ROTULO_CAMPO[c])}">✕</button></span>`;
@@ -112,7 +117,8 @@ export function iniciarRelatorios(ctx: Contexto) {
     $('zonaColunas').innerHTML = st.def.colunas.map((c, k) => chip(c, 'colunas', k, st.def.colunas.length)).join('') || '<span class="sub">Nenhum campo: uma coluna só</span>';
     $('zonaFiltros').innerHTML = (Object.keys(st.def.filtros) as CampoId[]).map((c, k, a) => chip(c, 'filtros', k, a.length)).join('') || '<span class="sub">Sem filtros</span>';
     document.querySelectorAll<HTMLSelectElement>('[data-add]').forEach((s) => {
-      s.innerHTML = '<option value="">+ Adicionar</option>' + CAMPOS.filter((c) => !u.has(c.id)).map((c) => `<option value="${c.id}">${esc(c.rotulo)}</option>`).join('');
+      const ja = s.dataset.add === 'filtros' ? emFiltro() : emEixo();
+      s.innerHTML = '<option value="">+ Adicionar</option>' + CAMPOS.filter((c) => !ja.has(c.id)).map((c) => `<option value="${c.id}">${esc(c.rotulo)}</option>`).join('');
     });
     $<HTMLSelectElement>('relMedida').value = st.def.medida;
     $<HTMLSelectElement>('relPercentual').value = st.op.percentual;
@@ -123,16 +129,22 @@ export function iniciarRelatorios(ctx: Contexto) {
   }
   $<HTMLSelectElement>('relMedida').innerHTML = MEDIDAS.map((m) => `<option value="${m.id}">${esc(m.rotulo)}</option>`).join('');
 
-  function tirar(c: CampoId) {
-    st.def.linhas = st.def.linhas.filter((x) => x !== c);
-    st.def.colunas = st.def.colunas.filter((x) => x !== c);
-    const f = { ...st.def.filtros }; delete f[c]; st.def.filtros = f;
+  /** Tira o campo de uma zona (ou de todas, sem zona). */
+  function tirar(c: CampoId, z?: Zona) {
+    if (!z || z !== 'filtros') { st.def.linhas = st.def.linhas.filter((x) => x !== c); st.def.colunas = st.def.colunas.filter((x) => x !== c); }
+    if (!z || z === 'filtros') { const f = { ...st.def.filtros }; delete f[c]; st.def.filtros = f; }
   }
-  function colocar(c: CampoId, z: Zona, pos?: number) {
+  /** Linhas e Colunas se excluem; Filtros convive com qualquer uma das duas. */
+  function colocar(c: CampoId, z: Zona, pos?: number, de?: Zona) {
     const filtroAntes = st.def.filtros[c];
-    tirar(c);
-    if (z === 'filtros') st.def.filtros = { ...st.def.filtros, [c]: filtroAntes ?? [] };
-    else { const arr = st.def[z]; arr.splice(pos ?? arr.length, 0, c); }
+    if (z === 'filtros') {
+      if (de && de !== 'filtros') tirar(c, de); // arrastou do eixo para Filtros: muda de lugar
+      st.def.filtros = { ...st.def.filtros, [c]: filtroAntes ?? [] };
+    } else {
+      tirar(c, 'linhas');
+      if (de === 'filtros') tirar(c, 'filtros');
+      const arr = st.def[z]; arr.splice(pos ?? arr.length, 0, c);
+    }
     alterou();
     if (z === 'filtros' && !filtroAntes?.length) abrirFiltro(c);
   }
@@ -142,7 +154,9 @@ export function iniciarRelatorios(ctx: Contexto) {
   $('relConteudo').addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const tb = t.closest<HTMLElement>('[data-tirar]');
-    if (tb) { tirar(tb.dataset.tirar as CampoId); alterou(); return; }
+    if (tb) { tirar(tb.dataset.tirar as CampoId, tb.dataset.zona as Zona); alterou(); return; }
+    const fl = t.closest<HTMLElement>('[data-filtrar]');
+    if (fl) { abrirFiltro(fl.dataset.filtrar as CampoId); return; }
     const mv = t.closest<HTMLElement>('[data-mover]');
     if (mv) {
       const z = mv.dataset.zona as 'linhas' | 'colunas', c = mv.dataset.mover as CampoId, arr = st.def[z], i = arr.indexOf(c), j = i + Number(mv.dataset.dir);
@@ -158,15 +172,15 @@ export function iniciarRelatorios(ctx: Contexto) {
   // arrastar
   document.addEventListener('dragstart', (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-campo]');
-    if (el && $('relConteudo').contains(el)) e.dataTransfer?.setData('text/plain', el.dataset.campo!);
+    if (el && $('relConteudo').contains(el)) e.dataTransfer?.setData('text/plain', el.dataset.campo! + (el.dataset.de ? '|' + el.dataset.de : ''));
   });
   document.querySelectorAll<HTMLElement>('.zona').forEach((z) => {
     z.addEventListener('dragover', (e) => { e.preventDefault(); z.classList.add('sobre'); });
     z.addEventListener('dragleave', () => z.classList.remove('sobre'));
     z.addEventListener('drop', (e) => {
       e.preventDefault(); z.classList.remove('sobre');
-      const c = e.dataTransfer?.getData('text/plain') as CampoId;
-      if (c && c in ROTULO_CAMPO) colocar(c, z.dataset.zona as Zona);
+      const [c, de] = (e.dataTransfer?.getData('text/plain') ?? '').split('|') as [CampoId, Zona | undefined];
+      if (c && c in ROTULO_CAMPO) colocar(c, z.dataset.zona as Zona, undefined, de);
     });
   });
 
@@ -200,7 +214,10 @@ export function iniciarRelatorios(ctx: Contexto) {
   $('dlgFiltroAplicar').addEventListener('click', () => {
     const c = st.filtroAberto; if (!c) return;
     const todos = st.marcados.size === st.valores.length;
-    st.def.filtros = { ...st.def.filtros, [c]: todos ? [] : [...st.marcados] };
+    const f = { ...st.def.filtros, [c]: todos ? [] : [...st.marcados] };
+    // Campo que está em Linhas/Colunas e voltou a "todos": sai de Filtros, sem chip vazio.
+    if (todos && (st.def.linhas.includes(c) || st.def.colunas.includes(c))) delete f[c];
+    st.def.filtros = f;
     dlgF.close(); alterou();
   });
 

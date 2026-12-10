@@ -62,3 +62,13 @@ describe('modelos prontos', () => {
   it('todos rodam', () => { for (const m of MODELOS_PRONTOS) expect(() => cruzar(so10, m, rede)).not.toThrow(); });
   it('ids únicos', () => expect(new Set(MODELOS_PRONTOS.map((m) => m.id)).size).toBe(MODELOS_PRONTOS.length));
 });
+
+describe('mesmo campo nas colunas e no filtro', () => {
+  it('CBO nas colunas, filtrado para um código: só esse código aparece e o total segue o filtro', () => {
+    const x = cruzar(so10, def({ linhas: ['cnes'], colunas: ['cbo'], filtros: { cbo: ['223505 ENFERMEIRO'] } }), rede);
+    expect(x.colunas).toEqual([['223505 ENFERMEIRO']]);
+    expect(x.total).toBe(1);
+    const d = detalhar(so10, def({ linhas: ['cnes'], colunas: ['cbo'], filtros: { cbo: ['223505 ENFERMEIRO'] } }), rede, null, null);
+    expect(d.linhas).toHaveLength(1);
+  });
+});
