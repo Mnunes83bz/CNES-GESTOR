@@ -1,8 +1,9 @@
 import { AC, type Categoria, type Config } from '../config/padrao';
 import { codigoInicial, norm, vazio } from './normalizar';
 
+/** Categoria pelo CBO: o código completo (6) cadastrado vence a família (4 primeiros). */
 export function categoriaCbo(codigo: string, cfg: Config): Categoria {
-  return cfg.cbo[codigo.slice(0, 4)] ?? 'OUTRO';
+  return cfg.cbo[codigo] ?? cfg.cbo[codigo.slice(0, 4)] ?? 'OUTRO';
 }
 
 /**

@@ -12,7 +12,7 @@ export type Categoria =
 export interface Config {
   versao: string;
   data: string;
-  /** Família CBO (4 primeiros caracteres) → categoria. Família ausente = OUTRO. */
+  /** Família CBO (4 primeiros caracteres) ou código completo (6) → categoria. Ausente = OUTRO. */
   cbo: Record<string, Categoria>;
   /** Código do tipo de equipe no CNES → sigla. Só as siglas de `equipesAps` são avaliadas. */
   tiposEquipe: Record<string, string>;
@@ -34,7 +34,8 @@ export const CONFIG_PADRAO: Config = {
     '5151': 'ACS', '2515': 'PSICOLOGO', '2516': 'ASSISTENTE_SOCIAL', '2236': 'FISIOTERAPEUTA',
     '2237': 'NUTRICIONISTA', '2234': 'FARMACEUTICO', '2238': 'FONOAUDIOLOGO',
     '2239': 'TERAPEUTA_OCUPACIONAL', '2241': 'EDUCADOR_FISICO',
-    // 2233 (médico veterinário) fica fora de propósito: cai em OUTRO.
+    // 2233 (médico veterinário) fica fora de propósito: OUTRO, já revisado.
+    '2233': 'OUTRO',
   },
   tiposEquipe: {
     '70': 'ESF', '71': 'ESB', '72': 'EMULTI', '73': 'ECR', '74': 'EAPP', '75': 'EMAESM', '76': 'EAP',

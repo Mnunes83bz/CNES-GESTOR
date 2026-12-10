@@ -8,8 +8,12 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, list
 import { competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
+import { aplicarRegras, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
+let regional: Config['regional'] = CONFIG_PADRAO.regional;
+let regras: Regra[] = [];
+const montarCfg = (rs: Regra[]) => aplicarRegras({ ...CONFIG_PADRAO, regional }, rs);
 let cabBase: string[] = [];
 let nomesArquivos: string[] = [];
 let todasBase: string[][] = [];
@@ -177,12 +181,53 @@ function exportarUnidades(escopo: Escopo, comp: string, f: FiltroUnidades) {
   return { bytes, nome: `unidades_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
-function reprocessar() {
+function reprocessar(origem: string) {
   if (!todasBase.length) return;
   const t = performance.now();
   linhas = processar(cabBase, todasBase, cfg).linhas;
   aquecer(linhas);
-  post({ tipo: 'reprocessado', ms: Math.round(performance.now() - t) });
+  post({ tipo: 'reprocessado', origem, ms: Math.round(performance.now() - t) });
+}
+
+// ---------- diagnóstico ----------
+const daComp = (comp: string) => (comp ? linhas.filter((l) => l.comp === comp) : linhas);
+/** Pertence ao recorte escolhido? (o diagnóstico olha a base toda e marca o que cai no recorte) */
+function recorte(escopo: Escopo, comp: string): (l: Linha) => boolean {
+  const set = new Set(linhasDoEscopo(linhas, escopo, comp, cfg));
+  return (l) => set.has(l);
+}
+function diagnosticoDe(escopo: Escopo, comp: string) {
+  const base = daComp(comp);
+  const noRec = recorte(escopo, comp);
+  const d = diagnostico(base, noRec, cfg);
+  const contagem = regras.map((r) => { let n = 0, nr = 0; for (const l of base) if (regraAlcanca(r, l)) { n++; if (noRec(l)) nr++; } return { registros: n, registrosRecorte: nr }; });
+  const ls = linhasDoEscopo(linhas, escopo, comp, cfg);
+  const p = painel(ls);
+  const us = listaUnidades(ls);
+  const outras = {
+    equipesPendentes: p.equipesPendentes, motivos: p.motivosIncompletas.slice(0, 3),
+    unidadesFora: filtrarUnidades(us, { alerta: 'fora' }).length, unidadesTipo: filtrarUnidades(us, { alerta: 'tipo' }).length,
+  };
+  return { ...d, alcance: contagem, registros: base.length, outras };
+}
+const resumoLinha = (l: Linha) => ({ municipio: l.municipio, unidade: l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, prof: l.prof, cns: l.cns, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vinRaw: l.vinRaw, equipe: l.equipe, eqRaw: l.eqRaw, ch: l.ch, rede: naRede(l, cfg) });
+
+function exportarPendencias(escopo: Escopo, comp: string) {
+  const d = diagnosticoDe(escopo, comp);
+  const contexto = `Base toda da competência ${competenciaExibicao(comp)} · coluna "No recorte" = ${NOMES_ESCOPO[escopo]} · ${regras.length} regra(s) da GTIR em uso`;
+  const folha = (nome: string, titulo: string, gs: GrupoPendencia[]) => ({
+    nome, titulo, contexto,
+    cabecalho: ['Código', 'Como aparece no CNES', 'Registros', 'No recorte', 'Profissionais', 'Municípios', 'Municípios com mais registros'],
+    linhas: gs.map((g) => [g.codigo || '(sem código)', g.textos.map(([t, n]) => `${t} (${n})`).join(' | '), g.registros, g.registrosRecorte, g.profissionais, g.municipios, g.principais.map(([m, n]) => `${m} (${n})`).join(', ')]),
+  });
+  const bytes = gerarXlsx([
+    folha('Vínculos', 'Vínculos sem classificação', d.vinculos),
+    folha('CBOs', 'Famílias de CBO ainda não revisadas (contadas como Outros)', d.cbos),
+    folha('Tipos de equipe', 'Tipos de equipe não reconhecidos', d.equipes),
+    { nome: 'Regras da GTIR', titulo: 'Regras de classificação em uso', contexto, cabecalho: ['Tipo', 'Código', 'Classificar como', 'Justificativa', 'Criada em', 'Registros alcançados', 'No recorte'],
+      linhas: regras.map((r, i) => [NOME_TIPO_REGRA[r.tipo], r.codigo, r.valor, r.nota, new Date(r.criadaEm).toLocaleString('pt-BR'), d.alcance[i].registros, d.alcance[i].registrosRecorte]) },
+  ]);
+  return { bytes, nome: `diagnostico_${comp}.xlsx` };
 }
 
 // ---------- relatórios ----------
@@ -253,8 +298,31 @@ self.onmessage = async (e: MessageEvent) => {
       const ms = membrosDe(linhas, m.chave);
       post({ tipo: 'equipe', chave: m.chave, membros: ms.map((l) => ({ prof: l.prof, cns: l.cns, cat: ROTULO_CAT[l.cat] ?? l.cat, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vinRaw: l.vinRaw, vin: l.vin, ch: l.ch })) });
     } else if (m.tipo === 'regional') {
-      cfg = { ...CONFIG_PADRAO, regional: m.lista };
-      reprocessar();
+      regional = m.lista;
+      cfg = montarCfg(regras);
+      reprocessar('regional');
+    } else if (m.tipo === 'regras') {
+      regras = m.regras;
+      cfg = montarCfg(regras);
+      reprocessar('regras');
+    } else if (m.tipo === 'diagnostico') {
+      post({ tipo: 'diagnostico', id: m.id, ...diagnosticoDe(m.escopo as Escopo, m.comp) });
+    } else if (m.tipo === 'grupo') {
+      const ls = linhasDoGrupo(daComp(m.comp), m.grupo, cfg);
+      post({ tipo: 'grupo', grupo: m.grupo, total: ls.length, linhas: ls.slice(0, 500).map(resumoLinha) });
+    } else if (m.tipo === 'simular') {
+      const t = performance.now();
+      const depois = processar(cabBase, todasBase, montarCfg(m.regras)).linhas;
+      const noRec = recorte(m.escopo as Escopo, m.comp);
+      post({ tipo: 'simulado', id: m.id, impacto: compararClassificacao(linhas, depois, noRec), ms: Math.round(performance.now() - t) });
+    } else if (m.tipo === 'exportarPendencias') {
+      const { bytes, nome } = exportarPendencias(m.escopo as Escopo, m.comp);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'importarRegras') {
+      const texto = new TextDecoder('utf-8').decode(await (m.arquivo as File).arrayBuffer()).replace(/^\uFEFF/, '');
+      let json: unknown;
+      try { json = JSON.parse(texto); } catch { throw new Error(`${(m.arquivo as File).name} não é um arquivo de regras válido (JSON).`); }
+      post({ tipo: 'regrasImportadas', ...importarRegras(json), nome: (m.arquivo as File).name });
     } else if (m.tipo === 'importarRegional') {
       const texto = new TextDecoder('utf-8').decode(await (m.arquivo as File).arrayBuffer()).replace(/^\uFEFF/, '');
       const aoa = Papa.parse<string[]>(texto, { skipEmptyLines: true }).data;

@@ -18,7 +18,7 @@ const COLUNAS: Record<string, string[]> = {
 export interface Linha {
   i: number; comp: string; cnes: string; municipio: string; nome: string;
   regional: string; sigla: string; tip: string; tipFonte: string; tipConfianca: string; tipMotivo: string;
-  equipe: string; ine: string; eq: string; cheq: string; chaveEquipe: string;
+  equipe: string; ine: string; eq: string; eqRaw: string; cheq: string; chaveEquipe: string;
   vin: string; vinRaw: string; codCbo: string; descCbo: string; cat: Categoria;
   nj: string; prof: string; cns: string; ch: number; atendeSus: string; gestao: string;
 }
@@ -101,7 +101,7 @@ export function processar(cabecalho: string[], linhasBrutas: unknown[][], cfg: C
       i: b.i, comp: b.comp, cnes: b.cnes, municipio: s(r, 'municipio'), nome: s(r, 'nome'),
       regional: t?.regional || AC, sigla: t?.sigla || AC,
       tip: u.tipo, tipFonte: u.fonte, tipConfianca: u.confianca, tipMotivo: u.motivo,
-      equipe: b.equipe, ine: b.ine, eq: b.eq, chaveEquipe: b.chaveEquipe,
+      equipe: b.equipe, ine: b.ine, eq: b.eq, eqRaw: s(r, 'tipoEquipe'), chaveEquipe: b.chaveEquipe,
       cheq: b.chaveEquipe ? situacao.get(b.chaveEquipe)! : 'NÃO VINCULADO A EQUIPE',
       vin: tipoVinculo(g(r, 'vinculo'), cfg), vinRaw: s(r, 'vinculo'),
       codCbo: b.cbo.codigo, descCbo: b.cbo.descricao, cat: b.cat,

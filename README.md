@@ -4,7 +4,7 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável) e Relatórios. Em construção: Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios e Diagnóstico. Em construção: Configurações.
 
 ## Como usar
 
@@ -62,6 +62,16 @@ npm run processar -- extrato.csv saida.json
 ## Dados pessoais
 
 Os extratos do CNES trazem nomes e CNS de profissionais. Eles **nunca** devem ser versionados neste repositório: o `.gitignore` bloqueia arquivos `.csv`, `.xlsx` e a pasta `dados/`.
+
+## Regras da GTIR (tela Diagnóstico)
+
+A tela Diagnóstico lista o que está sem classificação na base (vínculos, famílias de CBO ainda não revisadas e tipos de equipe desconhecidos) e permite criar regras sem mexer no código:
+
+- **Vínculo:** código completo ou prefixo (`09` alcança `090100` e `090200`); o prefixo mais longo vence.
+- **CBO:** família (4 dígitos) ou código completo (6 caracteres); o código vence a família. “Outros” marca a família como revisada sem mudar números.
+- **Tipo de equipe:** código do CNES → sigla. Siglas fora da lista da APS ficam como “fora da APS”.
+
+Toda regra exige justificativa e mostra antes de salvar quantos registros, profissionais e equipes mudam. As regras ficam no navegador (com “Desfazer”), podem ser exportadas e importadas em JSON e são citadas na aba “Sobre este relatório” das exportações. O código está em `src/core/regras.ts`.
 
 ## Conferência dos relatórios
 
