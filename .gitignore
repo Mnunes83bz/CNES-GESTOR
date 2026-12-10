@@ -10,3 +10,4 @@ servidor/dados/
 servidor/*.sqlite3
 servidor/segredo.txt
 servidor/__pycache__/
+__pycache__/

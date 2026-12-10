@@ -8,9 +8,10 @@ Versão da ferramenta para a equipe da GTIR usar a mesma base, com login. Roda n
 ## Segurança e LGPD
 
 - Só quem tem usuário e senha vê a ferramenta e os dados. Não há cadastro aberto: quem cria usuários é o administrador, pela tela **Equipe**.
-- Senhas guardadas com hash; senha provisória obrigatória no primeiro acesso; bloqueio de 15 minutos depois de 8 tentativas erradas.
+- Senhas guardadas com hash; senha provisória obrigatória no primeiro acesso; bloqueio de 15 minutos depois de 8 senhas erradas para o mesmo usuário vindas do mesmo IP (ou 40 do mesmo IP, somando todos os usuários). Quem está em outro IP continua entrando com a senha certa.
 - HTTPS obrigatório (cookie de sessão só vai por HTTPS e expira em 12 horas).
-- **Sair** apaga a cópia da base e as configurações guardadas naquele navegador.
+- **Sair** encerra a sessão no servidor (uma cópia do cookie deixa de valer) e apaga a cópia da base e as configurações guardadas naquele navegador. Trocar a senha encerra as sessões nos outros computadores.
+- Extratos que passem de 200 MB descompactados são recusados (o maior extrato real tem 53 MB). Para mudar o teto, defina a variável `CNES_TETO_EXTRATO_MB`.
 - Registro de acessos (entradas, envios, downloads, alterações) dos últimos 180 dias, em `/api/registro`, só para administradores.
 - Só um administrador apaga a base inteira. Qualquer um da equipe pode importar uma competência nova ou substituir uma existente.
 

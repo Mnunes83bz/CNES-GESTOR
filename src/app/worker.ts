@@ -414,7 +414,7 @@ self.onmessage = async (e: MessageEvent) => {
       if (!gs.length) { post({ tipo: 'semBaseGuardada' }); return; }
       gs.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
       post({ tipo: 'restaurando', arquivos: gs.length });
-      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes) })), true, true);
+      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes, `O arquivo guardado ${g.caminho}`) })), true, true);
       post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
     } else if (m.tipo === 'limpar') {
       try { await apagarTudo(); } catch (err) {

@@ -63,6 +63,7 @@ Requer Node.js 20 ou mais recente.
 ```bash
 npm install
 npm test               # testes
+python3 -m unittest discover -s testes/servidor   # testes do servidor (precisa do Flask)
 npm run typecheck      # checagem de tipos
 npm run build          # gera dist/CNES_Gestor_2.0.html
 npm run processar -- extrato.csv saida.json

@@ -37,6 +37,10 @@ PAGINA = PASTA / 'index.html'
 # o resto fica para o código, o banco e folga. Passou disso, sai a competência mais antiga.
 LIMITE_BYTES = int(os.environ.get('CNES_LIMITE_MB', '400')) * 1024 * 1024
 MAX_ENVIO = 60 * 1024 * 1024
+# Teto do extrato descompactado. O maior extrato real (OUT/2026) tem 53 MB; o teto deixa folga
+# para a rede crescer, mas recusa um gzip "bomba" que viraria gigabytes ao descompactar.
+# O navegador usa o mesmo teto (src/app/guardar.ts, TETO_DESCOMPACTADO).
+TETO_DESCOMPACTADO = int(os.environ.get('CNES_TETO_EXTRATO_MB', '200')) * 1024 * 1024
 CHAVES_CONFIG = {
     'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
     'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
@@ -78,7 +82,11 @@ def config_valida(chave: str, valor: str) -> bool:
                 return False
     return True
 RE_COMP = re.compile(r'^\d{4}-\d{2}$')
-TENTATIVAS_MAX, TENTATIVAS_JANELA = 8, 15 * 60  # por login ou por IP
+# Senhas erradas em 15 minutos: 8 para o mesmo login vindo do mesmo IP. O limite só por IP é mais alto
+# porque a equipe pode sair para a internet pelo mesmo IP da prefeitura: um colega errando a senha
+# não pode bloquear os outros. Ninguém consegue travar a conta de outra pessoa de outro IP.
+TENTATIVAS_MAX, TENTATIVAS_MAX_IP, TENTATIVAS_JANELA = 8, 40, 15 * 60
+VALIDADE_SESSAO = 12 * 3600
 
 
 def agora() -> str:
@@ -117,6 +125,7 @@ CREATE TABLE IF NOT EXISTS extratos (
   arquivo TEXT NOT NULL, importado_em TEXT NOT NULL, enviado_por TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config (
   chave TEXT PRIMARY KEY, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL, por TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessoes (hash TEXT PRIMARY KEY, uid INTEGER NOT NULL, versao INTEGER NOT NULL, expira REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tentativas (chave TEXT NOT NULL, quando REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT);
 """
@@ -172,14 +181,20 @@ def cabecalhos(r: Response) -> Response:
 
 @app.before_request
 def carregar_usuario():
-    g.usuario = None
-    uid = session.get('uid')
-    if uid:
-        u = db().execute('SELECT * FROM usuarios WHERE id=?', (uid,)).fetchone()
-        if u and u['ativo'] and u['versao'] == session.get('v'):
-            g.usuario = dict(u)
+    g.usuario, g.sessao = None, None
+    # O cookie só leva um id aleatório; a sessão vale enquanto esse id estiver na tabela sessoes.
+    # "Sair" apaga a linha, então uma cópia do cookie deixa de valer na hora.
+    sid = session.get('sid')
+    if sid:
+        h = hash_sessao(sid)
+        s = db().execute('SELECT * FROM sessoes WHERE hash=? AND expira>?', (h, time.time())).fetchone()
+        u = s and db().execute('SELECT * FROM usuarios WHERE id=?', (s['uid'],)).fetchone()
+        if u and u['ativo'] and u['versao'] == s['versao']:
+            g.usuario, g.sessao = dict(u), h
         else:
             session.clear()
+    elif session:
+        session.clear()  # cookie do formato antigo (antes das sessões no banco): pede login de novo
     # Proteção contra CSRF: toda escrita precisa do cabeçalho que só a própria página envia.
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.headers.get('X-CNES') != '1':
         abort(403)
@@ -214,14 +229,58 @@ def senha_valida(s: str) -> str | None:
     return None
 
 
-def bloqueado(chaves: list[str]) -> bool:
-    limite = time.time() - TENTATIVAS_JANELA
-    db().execute('DELETE FROM tentativas WHERE quando < ?', (limite,))
-    return any(db().execute('SELECT COUNT(*) FROM tentativas WHERE chave=?', (k,)).fetchone()[0] >= TENTATIVAS_MAX for k in chaves)
+def reservar_tentativa(login: str, ip_: str) -> list[int] | None:
+    """Conta e registra a tentativa numa única transação, antes de conferir a senha.
+
+    BEGIN IMMEDIATE trava a escrita no banco: pedidos em paralelo esperam a vez e veem as tentativas
+    uns dos outros, então ninguém passa do limite. Devolve as linhas gravadas (para apagar se a senha
+    estiver certa) ou None se o login ou o IP estiver bloqueado."""
+    c = db()
+    c.commit()  # garante que não há transação aberta antes do BEGIN
+    c.execute('BEGIN IMMEDIATE')
+    try:
+        c.execute('DELETE FROM tentativas WHERE quando < ?', (time.time() - TENTATIVAS_JANELA,))
+        limites = {f'u:{login}|{ip_}': TENTATIVAS_MAX, f'ip:{ip_}': TENTATIVAS_MAX_IP}
+        for k, maximo in limites.items():
+            if c.execute('SELECT COUNT(*) FROM tentativas WHERE chave=?', (k,)).fetchone()[0] >= maximo:
+                c.rollback()
+                return None
+        agora_ = time.time()
+        ids = [c.execute('INSERT INTO tentativas VALUES (?,?)', (k, agora_)).lastrowid for k in limites]
+        c.commit()
+        return ids
+    except BaseException:
+        c.rollback()
+        raise
+
+
+# Hash de uma senha aleatória, com o mesmo algoritmo das senhas reais. Quando o login não existe ou está
+# desativado, a senha é conferida contra ele: a resposta demora o mesmo e não revela quais logins existem.
+HASH_FALSO = generate_password_hash(secrets.token_urlsafe(24))
 
 
 def ip() -> str:
+    # No PythonAnywhere o balanceador de carga é quem preenche X-Real-IP com o endereço de onde recebeu
+    # a conexão (https://help.pythonanywhere.com/pages/WebAppClientIPAddresses/); remote_addr é só o
+    # endereço interno do balanceador. A mesma página avisa que X-Forwarded-For pode vir com qualquer
+    # coisa do cliente e por isso não é usado aqui. Fora do PythonAnywhere (ou atrás de outro proxy),
+    # rever esta função: lá X-Real-IP poderia ser mandado pelo próprio cliente.
     return request.headers.get('X-Real-IP') or request.remote_addr or '?'
+
+
+def hash_sessao(sid: str) -> str:
+    return hashlib.sha256(sid.encode()).hexdigest()
+
+
+def nova_sessao(uid: int, versao: int) -> None:
+    """Abre uma sessão no banco e põe o id no cookie (assinado). O banco guarda só o hash do id."""
+    sid = secrets.token_urlsafe(32)
+    db().execute('DELETE FROM sessoes WHERE expira<?', (time.time(),))
+    db().execute('INSERT INTO sessoes VALUES (?,?,?,?)', (hash_sessao(sid), uid, versao, time.time() + VALIDADE_SESSAO))
+    db().commit()
+    session.clear()
+    session.permanent = True
+    session['sid'] = sid
 
 
 def publico(u) -> dict:
@@ -247,28 +306,34 @@ def entrar():
     d = request.get_json(silent=True) or {}
     login = str(d.get('login', '')).strip().lower()
     senha = str(d.get('senha', ''))
-    chaves = ['u:' + login, 'ip:' + ip()]
-    if bloqueado(chaves):
+    login = login[:80]
+    meu_ip = ip()
+    reservadas = reservar_tentativa(login, meu_ip)
+    if reservadas is None:
         return jsonify(erro='Muitas tentativas. Espere 15 minutos e tente de novo.'), 429
     u = db().execute('SELECT * FROM usuarios WHERE login=?', (login,)).fetchone()
-    if not u or not u['ativo'] or not check_password_hash(u['hash'], senha):
-        for k in chaves:
-            db().execute('INSERT INTO tentativas VALUES (?,?)', (k, time.time()))
-        db().commit()
-        registrar('login recusado', ip(), login=login[:40])
+    valido = u is not None and bool(u['ativo'])
+    # A senha é sempre conferida (contra o hash falso quando o login não serve), para o tempo ser o mesmo.
+    senha_ok = check_password_hash(u['hash'] if valido else HASH_FALSO, senha)
+    if not (valido and senha_ok):
+        registrar('login recusado', meu_ip, login=login[:40])
         return jsonify(erro='Usuário ou senha incorretos.'), 401
-    db().execute("DELETE FROM tentativas WHERE chave=?", ('u:' + login,))
+    # Senha certa: a tentativa reservada não conta, e os erros anteriores deste login neste IP são perdoados.
+    db().executemany('DELETE FROM tentativas WHERE rowid=?', [(i,) for i in reservadas])
+    db().execute('DELETE FROM tentativas WHERE chave=?', (f'u:{login}|{meu_ip}',))
     db().execute('UPDATE usuarios SET ultimo_acesso=? WHERE id=?', (agora(), u['id']))
     db().commit()
-    session.clear()
-    session.permanent = True
-    session['uid'], session['v'] = u['id'], u['versao']
-    registrar('entrou', ip(), login=login)
+    nova_sessao(u['id'], u['versao'])
+    registrar('entrou', meu_ip, login=login)
     return jsonify(usuario=publico(u))
 
 
 @app.post('/api/sair')
 def sair():
+    sid = session.get('sid')
+    if sid:  # apaga a sessão no servidor: uma cópia do cookie deixa de valer
+        db().execute('DELETE FROM sessoes WHERE hash=?', (hash_sessao(sid),))
+        db().commit()
     if g.usuario:
         registrar('saiu')
     session.clear()
@@ -293,8 +358,10 @@ def trocar_senha():
         return jsonify(erro=e), 400
     v = g.usuario['versao'] + 1
     db().execute('UPDATE usuarios SET hash=?, trocar_senha=0, versao=? WHERE id=?', (generate_password_hash(nova), v, g.usuario['id']))
+    # as outras sessões abertas deste usuário caem; esta continua, já com a versão nova
+    db().execute('DELETE FROM sessoes WHERE uid=? AND hash<>?', (g.usuario['id'], g.sessao))
+    db().execute('UPDATE sessoes SET versao=? WHERE hash=?', (v, g.sessao))
     db().commit()
-    session['v'] = v  # as outras sessões abertas deste usuário caem
     registrar('trocou a senha')
     return jsonify(ok=True)
 
@@ -352,6 +419,8 @@ def alterar_usuario(login: str):
         db().execute('UPDATE usuarios SET admin=? WHERE id=?', (1 if acao == 'tornarAdmin' else 0, u['id']))
     else:
         abort(400)
+    if acao in ('novaSenha', 'desativar'):
+        db().execute('DELETE FROM sessoes WHERE uid=?', (u['id'],))  # a versão nova já derruba; isto só limpa
     db().commit()
     registrar(acao, login)
     return jsonify(resp)
@@ -439,6 +508,22 @@ def baixar_extrato(id_: str):
     return send_file(DADOS / r['arquivo'], mimetype='application/octet-stream', max_age=0)
 
 
+def conferir_gzip(corpo: bytes, teto: int | None = None) -> str | None:
+    """Confere que o gzip está inteiro, descompactando aos pedaços e contando os bytes: para no teto,
+    sem chegar a descompactar um arquivo "bomba" inteiro. Devolve a mensagem de erro, ou None."""
+    teto = TETO_DESCOMPACTADO if teto is None else teto
+    total = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(corpo)) as z:
+            while (pedaco := z.read(1 << 20)):
+                total += len(pedaco)
+                if total > teto:
+                    return f'O extrato descompactado passa de {teto // (1024 * 1024)} MB, o máximo que o servidor aceita.'
+    except (OSError, EOFError):
+        return 'Arquivo compactado corrompido.'
+    return None
+
+
 @app.post('/api/extratos')
 @exige_login
 def enviar_extrato():
@@ -454,12 +539,8 @@ def enviar_extrato():
     corpo = request.get_data(cache=False)
     if corpo[:2] != b'\x1f\x8b':
         return jsonify(erro='O extrato precisa chegar compactado (gzip).'), 400
-    try:  # confere que o gzip está inteiro, sem descompactar tudo na memória de uma vez
-        with gzip.GzipFile(fileobj=io.BytesIO(corpo)) as z:
-            while z.read(1 << 20):
-                pass
-    except (OSError, EOFError):
-        return jsonify(erro='Arquivo compactado corrompido.'), 400
+    if (e := conferir_gzip(corpo)):
+        return jsonify(erro=e), 400
     arquivo = hashlib.sha256(corpo).hexdigest() + '.gz'
     destino = DADOS / arquivo
     if not destino.exists():
