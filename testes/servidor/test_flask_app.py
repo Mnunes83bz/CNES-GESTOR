@@ -25,7 +25,6 @@ H = {'X-CNES': '1'}
 
 def carregar_servidor(pasta: Path):
     shutil.copy(RAIZ / 'servidor' / 'flask_app.py', pasta / 'flask_app.py')
-    os.environ['CNES_DEV'] = '1'  # cookie sem Secure, para o cliente de teste (http)
     spec = importlib.util.spec_from_file_location(f'flask_app_{id(pasta)}', pasta / 'flask_app.py')
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -51,6 +50,17 @@ class Base(unittest.TestCase):
 
     def entrar(self, cliente, senha=SENHA, login='ana', ip='10.0.0.1'):
         return cliente.post('/api/entrar', json={'login': login, 'senha': senha}, headers={**H, 'X-Real-IP': ip})
+
+    def token(self, **kw) -> str:
+        r = self.entrar(self.cliente(), **kw)
+        self.assertEqual(r.status_code, 200)
+        return r.json['token']
+
+    def com(self, token: str) -> dict:
+        return {**H, 'Authorization': f'Bearer {token}'}
+
+    def quem(self, token: str):
+        return self.cliente().get('/api/eu', headers=self.com(token)).json['usuario']
 
     def tentativas(self) -> int:
         with closing(sqlite3.connect(self.srv.BANCO)) as c, c:
@@ -124,37 +134,27 @@ class TempoConstante(Base):
 
 
 class Sessao(Base):
-    def test_sair_invalida_copia_do_cookie(self):
-        c = self.cliente()
-        self.assertEqual(self.entrar(c).status_code, 200)
-        cookie = c.get_cookie('cnes_sessao').value
-        copia = self.cliente()
-        copia.set_cookie('cnes_sessao', cookie)
-        self.assertEqual(copia.get('/api/eu').json['usuario']['login'], 'ana')
-        c.post('/api/sair', headers=H)
-        self.assertIsNone(copia.get('/api/eu').json['usuario'])
+    def test_sair_invalida_copia_do_token(self):
+        t = self.token()
+        self.assertEqual(self.quem(t)['login'], 'ana')
+        self.cliente().post('/api/sair', headers=self.com(t))
+        self.assertIsNone(self.quem(t))  # quem guardou uma cópia do token não entra mais
 
     def test_sair_num_computador_nao_derruba_o_outro(self):
-        a, b = self.cliente(), self.cliente()
-        self.entrar(a)
-        self.entrar(b, ip='9.9.9.9')
-        a.post('/api/sair', headers=H)
-        self.assertEqual(b.get('/api/eu').json['usuario']['login'], 'ana')
+        a, b = self.token(), self.token(ip='9.9.9.9')
+        self.cliente().post('/api/sair', headers=self.com(a))
+        self.assertEqual(self.quem(b)['login'], 'ana')
 
     def test_trocar_senha_derruba_as_outras_sessoes_e_mantem_esta(self):
-        a, b = self.cliente(), self.cliente()
-        self.entrar(a)
-        self.entrar(b)
-        r = a.post('/api/senha', json={'atual': SENHA, 'nova': 'OutraSenha456'}, headers=H)
+        a, b = self.token(), self.token()
+        r = self.cliente().post('/api/senha', json={'atual': SENHA, 'nova': 'OutraSenha456'}, headers=self.com(a))
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(a.get('/api/eu').json['usuario']['login'], 'ana')
-        self.assertIsNone(b.get('/api/eu').json['usuario'])
+        self.assertEqual(r.json['token'], a)  # o worker, que guardou o token ao nascer, continua valendo
+        self.assertEqual(self.quem(a)['login'], 'ana')
+        self.assertIsNone(self.quem(b))
 
-    def test_cookie_do_formato_antigo_nao_vale(self):
-        c = self.cliente()
-        with c.session_transaction() as s:
-            s['uid'], s['v'] = 1, 1
-        self.assertIsNone(c.get('/api/eu').json['usuario'])
+    def test_token_inventado_nao_vale(self):
+        self.assertIsNone(self.quem('inventado'))
 
 
 class Gzip(Base):
@@ -167,14 +167,13 @@ class Gzip(Base):
     def test_envio_acima_do_teto_e_recusado(self):
         import json
         from urllib.parse import quote
-        c = self.cliente()
-        self.entrar(c)
+        c, h = self.cliente(), self.com(self.token())
         self.srv.TETO_DESCOMPACTADO = 1024 * 1024
         meta = quote(json.dumps({'id': 'x', 'nome': 'x.csv', 'caminho': 'x.csv', 'competencias': ['2026-10'], 'tamanhoOriginal': 10}))
-        r = c.post('/api/extratos', data=gzip.compress(b'\0' * (2 * 1024 * 1024)), headers={**H, 'X-CNES-Meta': meta})
+        r = c.post('/api/extratos', data=gzip.compress(b'\0' * (2 * 1024 * 1024)), headers={**h, 'X-CNES-Meta': meta})
         self.assertEqual(r.status_code, 400)
         self.assertIn('passa de 1 MB', r.json['erro'])
-        r = c.post('/api/extratos', data=gzip.compress(b'a;b\n'), headers={**H, 'X-CNES-Meta': meta})
+        r = c.post('/api/extratos', data=gzip.compress(b'a;b\n'), headers={**h, 'X-CNES-Meta': meta})
         self.assertEqual(r.status_code, 200)
 
 

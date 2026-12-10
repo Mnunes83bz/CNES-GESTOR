@@ -99,11 +99,14 @@ async function apagarLocal(): Promise<void> {
 
 interface MetaServidor { id: string; nome: string; caminho: string; competencias: string[]; tamanhoOriginal: number; importadoEm: string; versao: string }
 
+// Endereço do servidor e token da sessão: a tela manda para o worker logo que ele nasce.
 // O worker nasce de um blob: endereços relativos não funcionam lá, por isso o endereço completo.
-const api = (caminho: string) => `${self.location.origin}/api${caminho}`;
+let servidor = '', token = '';
+export function definirCredencial(base: string, t: string) { servidor = base || self.location.origin; token = t; }
+const api = (caminho: string) => `${servidor || self.location.origin}/api${caminho}`;
 
 async function pedir(caminho: string, init: RequestInit = {}): Promise<Response> {
-  const r = await fetch(api(caminho), { credentials: 'same-origin', ...init, headers: { 'X-CNES': '1', ...(init.headers ?? {}) } });
+  const r = await fetch(api(caminho), { credentials: 'omit', ...init, headers: { 'X-CNES': '1', Authorization: `Bearer ${token}`, ...(init.headers ?? {}) } });
   if (!r.ok) {
     let msg = '';
     try { msg = (await r.json()).erro; } catch { /* resposta sem JSON */ }
