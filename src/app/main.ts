@@ -23,6 +23,7 @@ interface Pronto {
   total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
+  restaurado?: boolean;
 }
 
 type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico';
@@ -135,7 +136,7 @@ zona.addEventListener('drop', async (e) => {
   try { const { entradas, temPasta } = await lerSoltos(e.dataTransfer); enviar(entradas, temPasta); }
   catch { if (e.dataTransfer.files.length) enviar(e.dataTransfer.files); }
 });
-$('btnLimparBase').addEventListener('click', () => worker.postMessage({ tipo: 'limpar' }));
+$('btnLimparBase').addEventListener('click', () => { const b = $<HTMLButtonElement>('btnLimparBase'); b.disabled = true; b.textContent = 'Limpando…'; worker.postMessage({ tipo: 'limpar' }); });
 $('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
 $('btnEscolherPasta').addEventListener('click', () => $<HTMLInputElement>('entradaPasta').click());
 $<HTMLInputElement>('entradaPasta').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files, true); i.value = ''; });
@@ -587,7 +588,22 @@ worker.onmessage = (e: MessageEvent) => {
   if (relatorios.onMensagem(m) || diagnostico.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
   else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
-  else if (m.tipo === 'pronto') { estado.pronto = m as Pronto; desenharImportado(m as Pronto); }
+  else if (m.tipo === 'pronto') {
+    estado.pronto = m as Pronto; desenharImportado(m as Pronto);
+    if (m.restaurado) { $('textoProgresso').textContent = 'Base guardada recuperada'; if (estado.pagina === 'importar') abrir('dashboard'); }
+  }
+  else if (m.tipo === 'restaurando') {
+    $('cartaoProgresso').classList.remove('oculto');
+    $('textoProgresso').textContent = `Recuperando a base guardada neste navegador (${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''})…`;
+    desenharEtapas('leitura', 0);
+  }
+  else if (m.tipo === 'semBaseGuardada') { /* primeira vez ou base limpa: nada a fazer */ }
+  else if (m.tipo === 'guardando') $('statusGuardado').textContent = 'Guardando a base neste navegador…';
+  else if (m.tipo === 'guardado') {
+    $('statusGuardado').textContent = m.erro
+      ? `Não foi possível guardar a base neste navegador (${m.erro}). Ela vale até fechar a página.`
+      : `Guardada neste navegador: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
+  }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
   else if (m.tipo === 'equipe') desenharMembros(m.membros);
@@ -608,3 +624,4 @@ worker.onerror = (e) => mostrarErro('Erro no processamento: ' + e.message);
 
 iniciarRegional();
 abrir('importar');
+worker.postMessage({ tipo: 'restaurar' }); // depois da Regional_TAB e das regras, para classificar com elas

@@ -8,6 +8,7 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, list
 import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
+import { apagarTudo, compactar, descompactar, listarGuardados, sincronizar, type ExtratoGuardado } from './guardar';
 import { aplicarRegras, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
@@ -33,10 +34,10 @@ const GRUPOS: [string, string[]][] = [
   ['Gestão', ['gestao']],
 ];
 
-async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<string[][]> {
+async function lerCsv(bytes: Uint8Array, onLinhas: (n: number) => void): Promise<string[][]> {
   // Sempre UTF-8 (com ou sem BOM): o extrato do Elasticnes vem assim.
   // A v28 lia como Latin-1 e estragava os acentos.
-  let texto = new TextDecoder('utf-8').decode(await arquivo.arrayBuffer());
+  let texto = new TextDecoder('utf-8').decode(bytes);
   if (texto.charCodeAt(0) === 0xfeff) texto = texto.slice(1);
   const out: string[][] = [];
   await new Promise<void>((ok, erro) => {
@@ -50,18 +51,20 @@ async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<str
   return out;
 }
 
-interface Lido { nome: string; caminho: string; cab: string[]; linhas: string[][]; competencias: string[]; semCompetencia: number; competenciaNome: string }
+interface Fonte { nome: string; caminho: string; tamanho: number; bytes: () => Promise<Uint8Array>; guardado?: ExtratoGuardado }
+interface Lido { id: string; nome: string; caminho: string; guardado?: ExtratoGuardado; bruto?: Uint8Array; cab: string[]; linhas: string[][]; competencias: string[]; semCompetencia: number; competenciaNome: string }
 /** Arquivos que formam a base atual. Uma importação nova se soma a eles. */
 let guardados: Lido[] = [];
 
-async function carregar(arquivos: File[], caminhos: string[] = [], substituir = false) {
+async function carregar(arquivos: Fonte[], substituir = false, restaurado = false) {
   const t0 = performance.now();
-  const totalBytes = arquivos.reduce((s, a) => s + a.size, 0);
+  const totalBytes = arquivos.reduce((s, a) => s + a.tamanho, 0);
   const novos: Lido[] = [];
   let bytesAntes = 0;
   for (const a of arquivos) {
-    const aoa = await lerCsv(a, (n) => passo('leitura', bytesAntes + Math.min(a.size, (n / 100000) * a.size), totalBytes));
-    bytesAntes += a.size;
+    const bruto = await a.bytes();
+    const aoa = await lerCsv(bruto, (n) => passo('leitura', bytesAntes + Math.min(a.tamanho, (n / 100000) * a.tamanho), totalBytes));
+    bytesAntes += a.tamanho;
     passo('leitura', bytesAntes, totalBytes);
     const cab = aoa[0] ?? [], ls = aoa.slice(1);
     // Competência de dentro do arquivo (dt_comp), que é a que vale; a do nome da pasta só confere.
@@ -69,8 +72,9 @@ async function carregar(arquivos: File[], caminhos: string[] = [], substituir = 
     const iComp = h.indexOf('dt_comp'), iAno = h.indexOf('dt_ano');
     const comps = new Map<string, number>();
     for (const r of ls) { const c = competencia(iComp >= 0 ? r[iComp] : '', iAno >= 0 ? r[iAno] : ''); comps.set(c, (comps.get(c) ?? 0) + 1); }
-    const caminho = caminhos[novos.length] || a.name;
-    novos.push({ nome: a.name, caminho, cab, linhas: ls, competencias: [...comps.keys()].filter(Boolean).sort(), semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(caminho) });
+    const caminho = a.caminho;
+    const competencias = [...comps.keys()].filter(Boolean).sort();
+    novos.push({ id: `${caminho}|${competencias.join(',')}`, nome: a.nome, caminho, guardado: a.guardado, bruto: a.guardado ? undefined : bruto, cab, linhas: ls, competencias, semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(caminho) });
   }
   const tLeitura = performance.now() - t0;
 
@@ -101,7 +105,7 @@ async function carregar(arquivos: File[], caminhos: string[] = [], substituir = 
       if (vistas.has(k)) { dup++; continue; }
       vistas.add(k); todas.push(nova);
     }
-    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: novos.includes(f) };
+    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: !restaurado && novos.includes(f) };
   });
   // Mesma competência em dois arquivos diferentes (ex.: o mesmo mês baixado em dias diferentes):
   // as linhas que mudaram entre um download e outro seriam contadas duas vezes.
@@ -135,10 +139,35 @@ async function carregar(arquivos: File[], caminhos: string[] = [], substituir = 
     cboReconhecido: linhas.length ? comCbo / linhas.length : 0,
     competencias,
     config: { versao: cfg.versao, data: cfg.data, unidades: cfg.regional.length, regrasVinculo: Object.keys(cfg.vinculos).length },
+    restaurado,
     tempos: { leitura: Math.round(tLeitura), classificacao: Math.round(tClass), total: Math.round(performance.now() - t0) },
   });
   aquecer(linhas); // depois de avisar a tela: o usuário já vê o resultado enquanto isso roda
+  if (!restaurado) await guardarBase(novos);
 
+}
+
+/** Guarda no navegador os arquivos da base atual, para ela voltar ao reabrir a página. */
+async function guardarBase(novos: Lido[]) {
+  try {
+    post({ tipo: 'guardando' });
+    const t = performance.now();
+    const gravar: ExtratoGuardado[] = [];
+    for (const f of novos) {
+      if (!f.bruto) continue;
+      f.guardado = { id: f.id, nome: f.nome, caminho: f.caminho, competencias: f.competencias, bytes: compactar(f.bruto), tamanhoOriginal: f.bruto.length, importadoEm: new Date().toISOString() };
+      gravar.push(f.guardado);
+      f.bruto = undefined;
+    }
+    await sincronizar(gravar, new Set(guardados.map((f) => f.id)));
+    post({ tipo: 'guardado', ...(await resumoGuardado()), ms: Math.round(performance.now() - t) });
+  } catch (e) {
+    post({ tipo: 'guardado', erro: e instanceof Error ? e.message : String(e) });
+  }
+}
+async function resumoGuardado() {
+  const gs = await listarGuardados();
+  return { arquivos: gs.length, bytes: gs.reduce((s, g) => s + g.bytes.length, 0), competencias: [...new Set(gs.flatMap((g) => g.competencias))].sort().reverse() };
 }
 
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
@@ -315,8 +344,21 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
-    if (m.tipo === 'arquivos') await carregar(m.arquivos, m.caminhos, m.substituir);
-    else if (m.tipo === 'limpar') { guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' }); }
+    if (m.tipo === 'arquivos') {
+      const fs = (m.arquivos as File[]).map((a, i): Fonte => ({ nome: a.name, caminho: m.caminhos?.[i] || a.name, tamanho: a.size, bytes: async () => new Uint8Array(await a.arrayBuffer()) }));
+      await carregar(fs, m.substituir);
+    } else if (m.tipo === 'restaurar') {
+      let gs: ExtratoGuardado[] = [];
+      try { gs = await listarGuardados(); } catch { /* navegador sem IndexedDB: segue sem base guardada */ }
+      if (!gs.length) { post({ tipo: 'semBaseGuardada' }); return; }
+      gs.sort((a, b) => a.caminho.localeCompare(b.caminho, 'pt-BR', { numeric: true }));
+      post({ tipo: 'restaurando', arquivos: gs.length });
+      await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes) })), true, true);
+      post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
+    } else if (m.tipo === 'limpar') {
+      try { await apagarTudo(); } catch { /* nada guardado */ }
+      guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' });
+    }
     else if (m.tipo === 'painel') {
       const t = performance.now();
       const p = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));

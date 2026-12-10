@@ -12,7 +12,9 @@ Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegado
 2. No Elasticnes, exporte o extrato de profissionais da UF RJ em **CSV**.
 3. Arraste o CSV para a tela **Importar e processar**.
 
-O Elasticnes baixa sempre com o mesmo nome (`CNES - EXTRATO PROFISSIONAIS SUS.csv`). O nome não importa: a competência é lida da coluna `dt_comp` de dentro do arquivo. Para guardar vários meses, use uma subpasta por competência (ex.: `ElaticCNES\2026\SET26`, `ElaticCNES\2026\OUT26`) e importe a pasta inteira com **Escolher pasta** ou arrastando-a. Cada importação se soma à base; se a competência já estiver carregada, o arquivo novo a substitui. **Limpar a base** recomeça do zero. A tela mostra a competência de cada arquivo, avisa quando o nome da pasta não bate com o conteúdo e quando a mesma competência vem em dois arquivos diferentes.
+O Elasticnes baixa sempre com o mesmo nome (`CNES - EXTRATO PROFISSIONAIS SUS.csv`). O nome não importa: a competência é lida da coluna `dt_comp` de dentro do arquivo. Para guardar vários meses, use uma subpasta por competência (ex.: `ElaticCNES\2026\SET26`, `ElaticCNES\2026\OUT26`) e importe a pasta inteira com **Escolher pasta** ou arrastando-a. Cada importação se soma à base; se a competência já estiver carregada, o arquivo novo a substitui. **Limpar a base** recomeça do zero.
+
+A base fica guardada no próprio navegador (IndexedDB, CSV original compactado: cerca de 10 MB por competência) e volta sozinha ao abrir ou atualizar a página. Nada é enviado para servidores; em computador compartilhado, use **Limpar a base** ao terminar. A tela mostra a competência de cada arquivo, avisa quando o nome da pasta não bate com o conteúdo e quando a mesma competência vem em dois arquivos diferentes.
 
 ## O que mudou em relação à versão 28
 
