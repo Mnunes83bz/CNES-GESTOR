@@ -7,7 +7,7 @@ interface Downloads { save(r: { filename: string; data: Blob }): Promise<{ statu
 interface ClaudeJanela { use?: (n: string) => Promise<unknown> }
 
 let ns: Promise<Downloads | null> | null = null;
-const claude = () => (window as unknown as { claude?: ClaudeJanela }).claude;
+const claude = () => (typeof window === 'undefined' ? undefined : (window as unknown as { claude?: ClaudeJanela }).claude);
 
 /** A página está aberta dentro do visualizador do Claude? */
 export const noVisualizador = () => typeof claude()?.use === 'function';
