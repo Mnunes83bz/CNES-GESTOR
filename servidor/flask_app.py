@@ -42,6 +42,41 @@ CHAVES_CONFIG = {
     'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
 }
 RE_LOGIN = re.compile(r'^[a-z0-9._-]{3,40}$')
+# Logotipo e modelos de relatório viram HTML no navegador de toda a equipe: o servidor só aceita
+# o formato esperado (a interface valida de novo ao ler).
+RE_LOGO = re.compile(r'data:image/(png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}')
+RE_ID_CAMPO = re.compile(r'[A-Za-z]{1,40}')
+
+
+def _ids(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) and RE_ID_CAMPO.fullmatch(x) for x in v)
+
+
+def config_valida(chave: str, valor: str) -> bool:
+    if chave == 'cnesGestor.logo.v1':
+        return len(valor) <= 600_000 and RE_LOGO.fullmatch(valor) is not None
+    if chave == 'cnesGestor.modelos.v1':
+        try:
+            ms = json.loads(valor)
+        except ValueError:
+            return False
+        if not isinstance(ms, list):
+            return False
+        for m in ms:
+            if not isinstance(m, dict) or not isinstance(m.get('nome'), str):
+                return False
+            if not _ids(m.get('linhas')) or not _ids(m.get('colunas')):
+                return False
+            if not isinstance(m.get('medida'), str) or not RE_ID_CAMPO.fullmatch(m['medida']):
+                return False
+            if 'outrasMedidas' in m and not _ids(m['outrasMedidas']):
+                return False
+            f = m.get('filtros', {})
+            if not isinstance(f, dict) or not _ids(list(f)):
+                return False
+            if not all(isinstance(vs, list) and all(isinstance(x, str) for x in vs) for vs in f.values()):
+                return False
+    return True
 RE_COMP = re.compile(r'^\d{4}-\d{2}$')
 TENTATIVAS_MAX, TENTATIVAS_JANELA = 8, 15 * 60  # por login ou por IP
 
@@ -348,7 +383,7 @@ def gravar_config(chave: str):
     if valor is None:
         db().execute('DELETE FROM config WHERE chave=?', (chave,))
     else:
-        if not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024:
+        if not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024 or not config_valida(chave, valor):
             return jsonify(erro='Valor inválido.'), 400
         db().execute('INSERT OR REPLACE INTO config VALUES (?,?,?,?)', (chave, valor, agora(), g.usuario['login']))
     db().commit()

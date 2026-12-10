@@ -383,6 +383,34 @@ export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => bo
   return { campos: grupoDims.map((c) => ROTULO_CAMPO[c]), colunas: [...colDims.map((c) => ROTULO_CAMPO[c]), ...usadas.map(([n]) => n)], grupos: lista, vinculos: g.size };
 }
 
+// ---------- validação de modelos e logotipo ----------
+// Modelos e logotipo chegam de fontes que não são confiáveis: a configuração compartilhada da
+// equipe (qualquer login grava), a cópia de segurança e a importação de modelos. Tudo passa por
+// aqui antes de ser usado, para que nenhum texto vire HTML ou quebre a tela.
+
+const ESCOPOS = new Set(['rede', 'alvo_estadual', 'estadual']);
+export const ehCampo = (c: unknown): c is CampoId => typeof c === 'string' && Object.prototype.hasOwnProperty.call(ROTULO_CAMPO, c);
+export const ehMedida = (m: unknown): m is MedidaId => typeof m === 'string' && MEDIDAS.some((x) => x.id === m);
+
+/** Diz se um modelo salvo ou importado só usa campos, medidas e escopos conhecidos. */
+export function modeloValido(m: unknown): boolean {
+  if (!m || typeof m !== 'object') return false;
+  const o = m as Record<string, unknown>;
+  if (typeof o.nome !== 'string' || !Array.isArray(o.linhas) || !Array.isArray(o.colunas)) return false;
+  if (!o.linhas.every(ehCampo) || !o.colunas.every(ehCampo)) return false;
+  const f = o.filtros ?? {};
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return false;
+  for (const [c, vs] of Object.entries(f)) if (!ehCampo(c) || !Array.isArray(vs) || !vs.every((v) => typeof v === 'string')) return false;
+  if (!ehMedida(o.medida)) return false;
+  if (o.outrasMedidas !== undefined && (!Array.isArray(o.outrasMedidas) || !o.outrasMedidas.every(ehMedida))) return false;
+  if (o.escopo !== undefined && !(typeof o.escopo === 'string' && ESCOPOS.has(o.escopo))) return false;
+  return true;
+}
+
+/** Logotipo aceito: só uma imagem em data URL base64, do começo ao fim (sem aspas nem atributos depois). */
+export const LOGO_VALIDO = /^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const logoValido = (v: unknown): v is string => typeof v === 'string' && v.length <= 600_000 && LOGO_VALIDO.test(v);
+
 // ---------- modelos prontos ----------
 
 export interface Modelo extends Definicao { id: string; nome: string; grupo: string; escopo?: 'rede' | 'alvo_estadual' | 'estadual'; descricao: string }
