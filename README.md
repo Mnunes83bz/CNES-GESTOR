@@ -8,7 +8,7 @@ Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegado
 
 ## Versão online da equipe
 
-Além do arquivo único, há uma versão com login para a equipe usar a mesma base, hospedada no PythonAnywhere: `dist/online/index.html` (tela) e `servidor/flask_app.py` (servidor). Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
+Além do arquivo único, há uma versão com login para a equipe usar a mesma base: a tela em <https://mnunes83bz.github.io/CNES-GESTOR/> (GitHub Pages) e o servidor `servidor/flask_app.py` no PythonAnywhere, onde ficam os dados. Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
 
 ## Como usar
 

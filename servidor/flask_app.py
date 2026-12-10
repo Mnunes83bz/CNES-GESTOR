@@ -6,7 +6,8 @@ porque o plano gratuito tem pouca CPU. O que fica aqui:
   - as configurações compartilhadas (regras da GTIR, Regional_TAB, recorte, logotipo, modelos);
   - os usuários da equipe e um registro de acessos.
 
-Só quem entrou com usuário e senha vê qualquer coisa além da tela de login.
+A tela fica no GitHub Pages e fala com este servidor por HTTPS, com um token de sessão
+(cabeçalho Authorization). Só quem entrou com usuário e senha recebe dados.
 Primeiro administrador:  python3 flask_app.py criar-admin <login> "<Nome>"
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import unquote
 
-from flask import Flask, Response, abort, g, jsonify, request, send_file, session
+from flask import Flask, Response, abort, g, jsonify, redirect, request, send_file
 from werkzeug.security import check_password_hash, generate_password_hash
 
 PASTA = Path(__file__).resolve().parent
@@ -50,24 +51,14 @@ def agora() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def segredo() -> str:
-    arq = PASTA / 'segredo.txt'
-    if not arq.exists():
-        arq.write_text(secrets.token_hex(32))
-        os.chmod(arq, 0o600)
-    return arq.read_text().strip()
-
+# Sites que podem usar este servidor (a tela publicada no GitHub Pages). Separe vários por vírgula.
+ORIGENS = {o.strip().rstrip('/') for o in os.environ.get('CNES_ORIGENS', 'https://mnunes83bz.github.io').split(',') if o.strip()}
+# Para onde mandar quem abrir o endereço do servidor direto no navegador.
+PAGINA_PUBLICADA = os.environ.get('CNES_PAGINA', 'https://mnunes83bz.github.io/CNES-GESTOR/')
+VALIDADE_SESSAO = 12 * 3600
 
 app = Flask(__name__)
-app.config.update(
-    SECRET_KEY=segredo(),
-    SESSION_COOKIE_NAME='cnes_sessao',
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SECURE=os.environ.get('CNES_DEV') != '1',
-    SESSION_COOKIE_SAMESITE='Lax',
-    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
-    MAX_CONTENT_LENGTH=MAX_ENVIO,
-)
+app.config.update(MAX_CONTENT_LENGTH=MAX_ENVIO)
 
 # ---------------------------------------------------------------- banco
 
@@ -82,6 +73,7 @@ CREATE TABLE IF NOT EXISTS extratos (
   arquivo TEXT NOT NULL, importado_em TEXT NOT NULL, enviado_por TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config (
   chave TEXT PRIMARY KEY, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL, por TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessoes (hash TEXT PRIMARY KEY, uid INTEGER NOT NULL, versao INTEGER NOT NULL, expira REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tentativas (chave TEXT NOT NULL, quando REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT);
 """
@@ -122,6 +114,13 @@ iniciar_banco()
 
 @app.after_request
 def cabecalhos(r: Response) -> Response:
+    origem = request.headers.get('Origin', '').rstrip('/')
+    if origem in ORIGENS:
+        r.headers['Access-Control-Allow-Origin'] = origem
+        r.headers['Access-Control-Allow-Headers'] = 'Authorization, Content-Type, X-CNES, X-CNES-Meta'
+        r.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE'
+        r.headers['Access-Control-Max-Age'] = '600'
+        r.headers['Vary'] = 'Origin'
     r.headers['X-Content-Type-Options'] = 'nosniff'
     r.headers['Referrer-Policy'] = 'no-referrer'
     r.headers['X-Frame-Options'] = 'DENY'
@@ -138,13 +137,16 @@ def cabecalhos(r: Response) -> Response:
 @app.before_request
 def carregar_usuario():
     g.usuario = None
-    uid = session.get('uid')
-    if uid:
-        u = db().execute('SELECT * FROM usuarios WHERE id=?', (uid,)).fetchone()
-        if u and u['ativo'] and u['versao'] == session.get('v'):
-            g.usuario = dict(u)
-        else:
-            session.clear()
+    if request.method == 'OPTIONS':  # consulta prévia do navegador (CORS): só os cabeçalhos
+        return Response(status=204)
+    # Sessão por token (cabeçalho Authorization), não por cookie: a tela fica em outro site (GitHub Pages).
+    auth = request.headers.get('Authorization', '')
+    if auth.startswith('Bearer '):
+        h = hashlib.sha256(auth[7:].strip().encode()).hexdigest()
+        s = db().execute('SELECT * FROM sessoes WHERE hash=? AND expira>?', (h, time.time())).fetchone()
+        u = s and db().execute('SELECT * FROM usuarios WHERE id=?', (s['uid'],)).fetchone()
+        if u and u['ativo'] and u['versao'] == s['versao']:
+            g.usuario, g.sessao = dict(u), h
     # Proteção contra CSRF: toda escrita precisa do cabeçalho que só a própria página envia.
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.headers.get('X-CNES') != '1':
         abort(403)
@@ -199,7 +201,7 @@ def publico(u) -> dict:
 @app.get('/')
 def pagina():
     if not PAGINA.exists():
-        return 'Falta enviar o index.html para a pasta do servidor.', 500
+        return redirect(PAGINA_PUBLICADA)
     r = send_file(PAGINA, mimetype='text/html', max_age=0)
     r.headers['Cache-Control'] = 'no-cache'
     return r
@@ -224,19 +226,23 @@ def entrar():
         return jsonify(erro='Usuário ou senha incorretos.'), 401
     db().execute("DELETE FROM tentativas WHERE chave=?", ('u:' + login,))
     db().execute('UPDATE usuarios SET ultimo_acesso=? WHERE id=?', (agora(), u['id']))
-    db().commit()
-    session.clear()
-    session.permanent = True
-    session['uid'], session['v'] = u['id'], u['versao']
     registrar('entrou', ip(), login=login)
-    return jsonify(usuario=publico(u))
+    return jsonify(usuario=publico(u), token=nova_sessao(u['id'], u['versao']))
+
+
+def nova_sessao(uid: int, versao: int) -> str:
+    token = secrets.token_urlsafe(32)
+    db().execute('DELETE FROM sessoes WHERE expira<?', (time.time(),))
+    db().execute('INSERT INTO sessoes VALUES (?,?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), uid, versao, time.time() + VALIDADE_SESSAO))
+    db().commit()
+    return token
 
 
 @app.post('/api/sair')
 def sair():
     if g.usuario:
+        db().execute('DELETE FROM sessoes WHERE hash=?', (g.sessao,))
         registrar('saiu')
-    session.clear()
     return jsonify(ok=True)
 
 
@@ -259,9 +265,9 @@ def trocar_senha():
     v = g.usuario['versao'] + 1
     db().execute('UPDATE usuarios SET hash=?, trocar_senha=0, versao=? WHERE id=?', (generate_password_hash(nova), v, g.usuario['id']))
     db().commit()
-    session['v'] = v  # as outras sessões abertas deste usuário caem
+    db().execute('DELETE FROM sessoes WHERE uid=?', (g.usuario['id'],))  # as outras sessões deste usuário caem
     registrar('trocou a senha')
-    return jsonify(ok=True)
+    return jsonify(ok=True, token=nova_sessao(g.usuario['id'], v))
 
 # ---------------------------------------------------------------- equipe (administrador)
 
@@ -489,8 +495,6 @@ if __name__ == '__main__':
     if len(sys.argv) >= 4 and sys.argv[1] == 'criar-admin':
         criar_admin(sys.argv[2], ' '.join(sys.argv[3:]))
     elif len(sys.argv) >= 2 and sys.argv[1] == 'rodar':  # só para testar no próprio computador
-        os.environ['CNES_DEV'] = '1'
-        app.config['SESSION_COOKIE_SECURE'] = False
         app.run(port=5000)
     else:
         print(__doc__)
