@@ -1,0 +1,235 @@
+// Entrada da versão online: login da equipe, configurações compartilhadas no servidor e, depois, a ferramenta.
+// A ferramenta (main.ts) só é carregada depois do login, já com as configurações da equipe no localStorage.
+
+/** Chaves do localStorage que são da equipe (ficam no servidor). Mesma lista de CHAVES_CONFIG no flask_app.py. */
+const COMPARTILHADAS = new Set([
+  'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
+  'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
+]);
+
+interface Usuario { login: string; nome: string; admin: boolean; ativo: boolean; trocarSenha: boolean; criadoEm: string; ultimoAcesso: string | null }
+
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+async function api<T = Record<string, unknown>>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> {
+  const r = await fetch('/api' + caminho, {
+    method: metodo, credentials: 'same-origin',
+    headers: { 'X-CNES': '1', ...(corpo !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+  });
+  let d: Record<string, unknown> = {};
+  try { d = await r.json(); } catch { /* sem corpo */ }
+  if (!r.ok) throw Object.assign(new Error(String(d.erro || `O servidor respondeu ${r.status}.`)), { status: r.status, dados: d });
+  return d as T;
+}
+
+// ---------------------------------------------------------------- telas de acesso
+
+const ESTILO = `
+.acesso{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#13334c;padding:20px;z-index:50}
+.acesso form{background:#fff;border-radius:16px;padding:28px;width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px}
+.acesso h1{font-size:22px}.acesso label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#4f6575}
+.acesso input,.dlg-equipe input{font:inherit;font-size:15px;padding:10px;border:1px solid #c9d9d4;border-radius:8px;min-height:44px}
+.acesso .erro{color:#a3261b;font-size:13px;min-height:1em;margin:0}
+.acesso .nota{font-size:12px;color:#4f6575;margin:0;line-height:1.5}
+.conta{display:flex;flex-direction:column;gap:6px;padding:12px 8px 0;border-top:1px solid #2c5370;font-size:12px;color:#a9c3d0}
+.conta b{color:#fff;font-size:13px}.conta .acoes{display:flex;flex-wrap:wrap;gap:6px}
+.conta button{background:transparent;border:1px solid #4d7290;color:#c9dbe4;border-radius:6px;padding:4px 8px;font-size:12px;min-height:32px}
+.conta button:hover{background:#1b4562;color:#fff}
+.aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60}
+dialog.dlg-equipe{border:0;border-radius:16px;padding:24px;width:min(760px,95vw);max-height:90vh}
+dialog.dlg-equipe::backdrop{background:rgba(19,51,76,.5)}
+.dlg-equipe h2{margin:0 0 4px;color:#13334c}.dlg-equipe table{min-width:0;margin:12px 0}
+.dlg-equipe .linha{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.dlg-equipe .linha label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#4f6575}
+.dlg-equipe td button{font-size:12px;padding:4px 8px;margin:2px;border:1px solid #c9d9d4;background:#fff;border-radius:6px;min-height:30px}
+.dlg-equipe .senha{background:#e8f4f1;border:1px solid #a9c9be;border-radius:10px;padding:12px;margin:8px 0;font-size:14px}
+.dlg-equipe .senha code{font-size:16px;font-weight:700;user-select:all}
+`;
+
+function telaAcesso(html: string): HTMLFormElement {
+  document.querySelector('.acesso')?.remove();
+  const div = document.createElement('div');
+  div.className = 'acesso';
+  div.innerHTML = `<form novalidate>${html}<p class="erro" role="alert"></p></form>`;
+  document.body.append(div);
+  const f = div.querySelector('form')!;
+  (f.querySelector('input') as HTMLInputElement | null)?.focus();
+  return f;
+}
+
+function pedirLogin(): Promise<Usuario> {
+  return new Promise((ok) => {
+    const f = telaAcesso(`
+      <div><h1>CNES Gestor</h1><p class="sub">GTIR · FMS Niterói · acesso da equipe</p></div>
+      <label>Usuário<input name="login" autocomplete="username" autocapitalize="none" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Entrar</button>
+      <p class="nota">Os extratos têm nomes e CNS de profissionais. Use só em computador de trabalho e saia ao terminar. Esqueceu a senha? Peça ao administrador uma senha provisória.</p>`);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const b = f.querySelector('button')!; b.disabled = true;
+      const fd = new FormData(f);
+      try {
+        const { usuario } = await api<{ usuario: Usuario }>('/entrar', 'POST', { login: fd.get('login'), senha: fd.get('senha') });
+        ok(usuario);
+      } catch (err) { f.querySelector('.erro')!.textContent = (err as Error).message; b.disabled = false; }
+    });
+  });
+}
+
+function pedirNovaSenha(obrigatoria: boolean): Promise<void> {
+  return new Promise((ok) => {
+    const f = telaAcesso(`
+      <div><h1>${obrigatoria ? 'Crie sua senha' : 'Trocar senha'}</h1><p class="sub">${obrigatoria ? 'Você entrou com uma senha provisória. Escolha a sua para continuar.' : 'Ao trocar, as outras sessões abertas com seu usuário são encerradas.'}</p></div>
+      <label>Senha ${obrigatoria ? 'provisória' : 'atual'}<input name="atual" type="password" autocomplete="current-password" required></label>
+      <label>Nova senha<input name="nova" type="password" autocomplete="new-password" required></label>
+      <label>Repita a nova senha<input name="repita" type="password" autocomplete="new-password" required></label>
+      <p class="nota">Pelo menos 10 caracteres, com letras maiúsculas, minúsculas e um número.</p>
+      <div style="display:flex;gap:8px"><button class="btn" type="submit">Salvar senha</button>${obrigatoria ? '' : '<button class="btn fantasma" type="button" data-cancelar>Cancelar</button>'}</div>`);
+    f.querySelector('[data-cancelar]')?.addEventListener('click', () => { f.parentElement!.remove(); ok(); });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), erro = f.querySelector('.erro')!;
+      if (fd.get('nova') !== fd.get('repita')) { erro.textContent = 'As duas senhas novas não conferem.'; return; }
+      try { await api('/senha', 'POST', { atual: fd.get('atual'), nova: fd.get('nova') }); f.parentElement!.remove(); ok(); }
+      catch (err) { erro.textContent = (err as Error).message; }
+    });
+  });
+}
+
+// ---------------------------------------------------------------- configurações compartilhadas
+
+function avisar(texto: string) {
+  let a = document.querySelector<HTMLDivElement>('.aviso-nuvem');
+  if (!a) { a = document.createElement('div'); a.className = 'aviso-nuvem'; a.setAttribute('role', 'status'); document.body.append(a); }
+  a.textContent = texto;
+  clearTimeout(Number(a.dataset.t));
+  a.dataset.t = String(setTimeout(() => a!.remove(), 8000));
+}
+
+const setOriginal = Storage.prototype.setItem, removeOriginal = Storage.prototype.removeItem;
+
+async function trazerConfig() {
+  const { config } = await api<{ config: Record<string, { valor: string }> }>('/config');
+  for (const k of COMPARTILHADAS) {
+    if (config[k]) setOriginal.call(localStorage, k, config[k].valor);
+    else removeOriginal.call(localStorage, k);
+  }
+}
+
+/** Toda gravação de uma chave da equipe no localStorage também vai para o servidor. */
+function espelharConfig() {
+  const pendentes = new Map<string, string | null>();
+  let timer = 0;
+  const enviar = async () => {
+    const lote = [...pendentes]; pendentes.clear();
+    for (const [k, v] of lote) {
+      try { await api(`/config/${encodeURIComponent(k)}`, 'PUT', { valor: v }); }
+      catch (err) { avisar(`A alteração não chegou ao servidor (${(err as Error).message}). Ela vale só neste navegador até você recarregar a página.`); }
+    }
+  };
+  const marcar = (k: string, v: string | null) => { pendentes.set(k, v); clearTimeout(timer); timer = window.setTimeout(enviar, 400); };
+  Storage.prototype.setItem = function (k: string, v: string) {
+    setOriginal.call(this, k, v);
+    if (this === localStorage && COMPARTILHADAS.has(k)) marcar(k, String(v));
+  };
+  Storage.prototype.removeItem = function (k: string) {
+    removeOriginal.call(this, k);
+    if (this === localStorage && COMPARTILHADAS.has(k)) marcar(k, null);
+  };
+}
+
+// ---------------------------------------------------------------- conta e equipe
+
+async function sair() {
+  try { await api('/sair', 'POST'); } catch { /* sai do mesmo jeito */ }
+  for (const k of COMPARTILHADAS) removeOriginal.call(localStorage, k);
+  // apaga a cópia local da base: em computador compartilhado, nada fica para trás
+  await new Promise<void>((ok) => { const r = indexedDB.deleteDatabase('cnesGestor'); r.onsuccess = r.onerror = r.onblocked = () => ok(); });
+  location.reload();
+}
+
+function montarConta(u: Usuario) {
+  const rodape = document.querySelector('.rodape-lateral');
+  const div = document.createElement('div');
+  div.className = 'conta';
+  div.innerHTML = `<span>Conectado como</span><b>${esc(u.nome)}</b><div class="acoes">
+    ${u.admin ? '<button type="button" data-equipe>Equipe</button>' : ''}
+    <button type="button" data-senha>Trocar senha</button><button type="button" data-sair>Sair</button></div>`;
+  rodape ? rodape.before(div) : document.querySelector('.lateral')?.append(div);
+  div.querySelector('[data-sair]')!.addEventListener('click', sair);
+  div.querySelector('[data-senha]')!.addEventListener('click', () => void pedirNovaSenha(false));
+  div.querySelector('[data-equipe]')?.addEventListener('click', () => void abrirEquipe(u));
+}
+
+async function abrirEquipe(eu: Usuario) {
+  let dlg = document.querySelector<HTMLDialogElement>('dialog.dlg-equipe');
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'dlg-equipe'; document.body.append(dlg); }
+  const d = dlg;
+  let senhaMostrada = '';
+  const desenhar = async () => {
+    let us: Usuario[] = [], extr = { totalBytes: 0, limiteBytes: 1 };
+    try { us = (await api<{ usuarios: Usuario[] }>('/usuarios')).usuarios; extr = await api('/extratos'); }
+    catch (err) { d.innerHTML = `<p>${esc((err as Error).message)}</p><button class="btn" data-fechar>Fechar</button>`; d.querySelector('[data-fechar]')!.addEventListener('click', () => d.close()); return; }
+    const mb = (b: number) => (b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+    const data = (s: string | null) => s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+    d.innerHTML = `
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2>Equipe</h2>
+      <p class="sub">Base no servidor: ${mb(extr.totalBytes)} de ${mb(extr.limiteBytes)} MB. Passando do limite, a competência mais antiga sai sozinha.</p></div>
+      <button class="btn fantasma" type="button" data-fechar>Fechar</button></div>
+      ${senhaMostrada}
+      <div class="tabela-caixa"><table><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Último acesso</th><th></th></tr></thead><tbody>
+      ${us.map((u) => `<tr${u.ativo ? '' : ' style="opacity:.55"'}><td>${esc(u.nome)}</td><td>${esc(u.login)}</td><td>${u.admin ? 'Administrador' : 'Equipe'}${u.ativo ? '' : ' (desativado)'}${u.trocarSenha && u.ativo ? '<br><small>senha provisória</small>' : ''}</td><td>${data(u.ultimoAcesso)}</td>
+        <td>${u.login === eu.login ? '' : `<button data-acao="novaSenha" data-login="${esc(u.login)}">Nova senha</button>
+        <button data-acao="${u.ativo ? 'desativar' : 'ativar'}" data-login="${esc(u.login)}">${u.ativo ? 'Desativar' : 'Reativar'}</button>
+        <button data-acao="${u.admin ? 'tirarAdmin' : 'tornarAdmin'}" data-login="${esc(u.login)}">${u.admin ? 'Tirar admin' : 'Tornar admin'}</button>`}</td></tr>`).join('')}
+      </tbody></table></div>
+      <form class="linha" data-novo><label>Nome<input name="nome" required maxlength="80"></label><label>Usuário<input name="login" required pattern="[a-z0-9._\\-]{3,40}" placeholder="ex.: maria.silva" autocapitalize="none"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;min-height:44px"><input type="checkbox" name="admin" style="min-height:0"> Administrador</label><button class="btn" type="submit">Adicionar</button></form>
+      <p class="dlg-erro" style="color:#a3261b;margin:4px 0 0" role="alert"></p>`;
+    d.querySelector('[data-fechar]')!.addEventListener('click', () => d.close());
+    const erro = d.querySelector('.dlg-erro')!;
+    d.querySelectorAll<HTMLButtonElement>('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const r = await api<{ senhaProvisoria?: string }>(`/usuarios/${encodeURIComponent(b.dataset.login!)}`, 'POST', { acao: b.dataset.acao });
+        senhaMostrada = r.senhaProvisoria ? caixaSenha(b.dataset.login!, r.senhaProvisoria) : '';
+        await desenhar();
+      } catch (err) { erro.textContent = (err as Error).message; }
+    }));
+    d.querySelector<HTMLFormElement>('[data-novo]')!.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target as HTMLFormElement);
+      try {
+        const r = await api<{ senhaProvisoria: string }>('/usuarios', 'POST', { nome: fd.get('nome'), login: String(fd.get('login')).trim().toLowerCase(), admin: fd.get('admin') === 'on' });
+        senhaMostrada = caixaSenha(String(fd.get('login')).trim().toLowerCase(), r.senhaProvisoria);
+        await desenhar();
+      } catch (err) { erro.textContent = (err as Error).message; }
+    });
+  };
+  const caixaSenha = (login: string, s: string) => `<div class="senha">Senha provisória de <b>${esc(login)}</b>: <code>${esc(s)}</code><br><small>Passe pessoalmente ou por mensagem direta. Ela só aparece agora; no primeiro acesso a pessoa cria a própria senha.</small></div>`;
+  await desenhar();
+  if (!d.open) d.showModal();
+}
+
+// ---------------------------------------------------------------- início
+
+async function iniciar() {
+  const st = document.createElement('style'); st.textContent = ESTILO; document.head.append(st);
+  const app = document.querySelector<HTMLElement>('.app')!;
+  app.style.visibility = 'hidden';
+  let usuario: Usuario | null = null;
+  try { usuario = (await api<{ usuario: Usuario | null }>('/eu')).usuario; }
+  catch { telaAcesso('<h1>CNES Gestor</h1><p class="sub">Não foi possível falar com o servidor. Confira a internet e recarregue a página.</p>'); return; }
+  if (!usuario) usuario = await pedirLogin();
+  if (usuario.trocarSenha) { await pedirNovaSenha(true); usuario = { ...usuario, trocarSenha: false }; }
+  try { await trazerConfig(); }
+  catch (err) { telaAcesso(`<h1>CNES Gestor</h1><p class="sub">Não foi possível carregar as configurações da equipe: ${esc((err as Error).message)}. Recarregue a página.</p>`); return; }
+  espelharConfig();
+  document.querySelector('.acesso')?.remove();
+  montarConta(usuario);
+  app.style.visibility = '';
+  await import('./main');
+}
+
+void iniciar();

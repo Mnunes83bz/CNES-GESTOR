@@ -6,6 +6,10 @@ Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegado
 
 > **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Diagnóstico e Configurações.
 
+## Versão online da equipe
+
+Além do arquivo único, há uma versão com login para a equipe usar a mesma base, hospedada no PythonAnywhere: `dist/online/index.html` (tela) e `servidor/flask_app.py` (servidor). Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
+
 ## Como usar
 
 1. Baixe o arquivo [`dist/CNES_Gestor_2.0.html`](dist/CNES_Gestor_2.0.html) e abra no Chrome ou Edge.
@@ -46,7 +50,8 @@ src/
   app/        interface (main.ts) e processamento em segundo plano (worker.ts)
 testes/       testes automatizados (Vitest), um para cada erro corrigido
 scripts/      rodar.ts: processa um extrato pela linha de comando
-build.mjs     gera dist/CNES_Gestor_2.0.html em arquivo único
+build.mjs     gera dist/CNES_Gestor_2.0.html (arquivo único) e dist/online/index.html (versão da equipe)
+servidor/     servidor da versão online (Flask + SQLite, PythonAnywhere)
 ```
 
 As regras de negócio ficam em `src/config/padrao.ts`. Itens marcados com `À CLASSIFICAR` aguardam decisão da GTIR.

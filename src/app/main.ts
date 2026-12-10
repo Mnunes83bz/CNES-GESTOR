@@ -8,6 +8,7 @@ import { iniciarDiagnostico } from './diagnostico';
 import { iniciarConfiguracoes } from './configuracoes';
 import { salvarArquivo } from './salvar';
 import { competenciaExibicao } from '../core/normalizar';
+import { ONDE_GUARDA } from './guardar';
 
 declare const CODIGO_WORKER: string;
 
@@ -439,7 +440,7 @@ function salvarRegional(lista: Unidade[], motivo: string, aviso?: string) {
   avisoRegional((aviso ? aviso + ' ' : '') + (estado.pronto ? 'Reprocessando a base…' : '') + (ok ? '' : ' Atenção: o navegador não deixou guardar a tabela; ela vale só até fechar a página.'));
 }
 function desenharRegional() {
-  $('regStatus').textContent = `${fmt(estado.regional.length)} unidades · ${estado.regionalInfo} · guardada neste navegador`;
+  $('regStatus').textContent = `${fmt(estado.regional.length)} unidades · ${estado.regionalInfo} · guardada ${ONDE_GUARDA}`;
   $('cfgUnidades').textContent = fmt(estado.regional.length);
   $('btnRegDesfazer').classList.toggle('oculto', !lerJson<RegSalva>(CHAVE_BKP));
   $('listaRegionais').innerHTML = [...new Set(estado.regional.map((u) => u.regional).filter(Boolean))].sort().map((r) => `<option value="${esc(r)}">`).join('');
@@ -610,16 +611,16 @@ worker.onmessage = (e: MessageEvent) => {
   }
   else if (m.tipo === 'restaurando') {
     $('cartaoProgresso').classList.remove('oculto');
-    $('textoProgresso').textContent = `Recuperando a base guardada neste navegador (${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''})…`;
+    $('textoProgresso').textContent = `Recuperando a base guardada ${ONDE_GUARDA} (${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''})…`;
     desenharEtapas('leitura', 0);
   }
   else if (m.tipo === 'semBaseGuardada') { /* primeira vez ou base limpa: nada a fazer */ }
-  else if (m.tipo === 'guardando') $('statusGuardado').textContent = 'Guardando a base neste navegador…';
+  else if (m.tipo === 'guardando') $('statusGuardado').textContent = `Guardando a base ${ONDE_GUARDA}…`;
   else if (m.tipo === 'guardado') {
     estado.baseGuardada = m.erro ? '' : `${[...m.competencias].sort().map(competenciaExibicao).join(', ')} · ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
     $('statusGuardado').textContent = m.erro
-      ? `Não foi possível guardar a base neste navegador (${m.erro}). Ela vale até fechar a página.`
-      : `Guardada neste navegador: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
+      ? `Não foi possível guardar a base ${ONDE_GUARDA} (${m.erro}). Ela vale até fechar a página.`
+      : `Guardada ${ONDE_GUARDA}: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
   }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }

@@ -1,6 +1,10 @@
-// Guarda os extratos importados no próprio navegador (IndexedDB), compactados,
-// para que a base volte sozinha ao abrir ou atualizar a página. Nada sai do computador.
+// Guarda os extratos importados, compactados, para que a base volte sozinha ao abrir ou atualizar a página.
+// Versão de arquivo único (ONLINE = false): só no próprio navegador (IndexedDB). Nada sai do computador.
+// Versão online (ONLINE = true): no servidor da equipe; o IndexedDB vira um cache para não baixar de novo.
 import { gunzipSync, gzipSync } from 'fflate';
+
+declare const ONLINE: boolean;
+const EM_LINHA = typeof ONLINE !== 'undefined' && ONLINE;
 
 export interface ExtratoGuardado {
   id: string;            // caminho + competências: identifica o arquivo na base
@@ -10,7 +14,11 @@ export interface ExtratoGuardado {
   bytes: Uint8Array;     // CSV original compactado (gzip)
   tamanhoOriginal: number;
   importadoEm: string;
+  versao?: string;       // online: identifica o conteúdo no servidor (cache)
 }
+
+/** Onde a base fica guardada, para os textos da tela. */
+export const ONDE_GUARDA = EM_LINHA ? 'no servidor da equipe' : 'neste navegador';
 
 const BANCO = 'cnesGestor', VERSAO = 1, LOJA = 'extratos';
 
@@ -36,12 +44,12 @@ function transacao<T>(modo: IDBTransactionMode, fazer: (loja: IDBObjectStore) =>
 export const compactar = (bytes: Uint8Array) => gzipSync(bytes, { level: 4 });
 export const descompactar = (bytes: Uint8Array) => gunzipSync(bytes);
 
-export async function listarGuardados(): Promise<ExtratoGuardado[]> {
+async function listarLocal(): Promise<ExtratoGuardado[]> {
   return (await transacao<ExtratoGuardado[]>('readonly', (l) => l.getAll() as IDBRequest<ExtratoGuardado[]>)) ?? [];
 }
 
 /** Deixa guardado exatamente o conjunto de arquivos da base atual: grava os novos e apaga os que saíram. */
-export async function sincronizar(novos: ExtratoGuardado[], manter: Set<string>): Promise<void> {
+async function sincronizarLocal(novos: ExtratoGuardado[], manter: Set<string>): Promise<void> {
   const db = await abrir();
   await new Promise<void>((ok, erro) => {
     const tx = db.transaction(LOJA, 'readwrite');
@@ -57,6 +65,66 @@ export async function sincronizar(novos: ExtratoGuardado[], manter: Set<string>)
   });
 }
 
-export async function apagarTudo(): Promise<void> {
+async function apagarLocal(): Promise<void> {
   await transacao('readwrite', (l) => l.clear());
 }
+
+// ---------------------------------------------------------------- servidor da equipe
+
+interface MetaServidor { id: string; nome: string; caminho: string; competencias: string[]; tamanhoOriginal: number; importadoEm: string; versao: string }
+
+// O worker nasce de um blob: endereços relativos não funcionam lá, por isso o endereço completo.
+const api = (caminho: string) => `${self.location.origin}/api${caminho}`;
+
+async function pedir(caminho: string, init: RequestInit = {}): Promise<Response> {
+  const r = await fetch(api(caminho), { credentials: 'same-origin', ...init, headers: { 'X-CNES': '1', ...(init.headers ?? {}) } });
+  if (!r.ok) {
+    let msg = '';
+    try { msg = (await r.json()).erro; } catch { /* resposta sem JSON */ }
+    throw new Error(msg || `o servidor respondeu ${r.status}`);
+  }
+  return r;
+}
+
+/** Extratos que este navegador viu no servidor: só esses podem ser apagados por ele (não apaga o que um colega acabou de enviar). */
+let conhecidos = new Set<string>();
+
+async function listarServidor(): Promise<ExtratoGuardado[]> {
+  const { extratos } = (await (await pedir('/extratos')).json()) as { extratos: MetaServidor[] };
+  conhecidos = new Set(extratos.map((e) => e.id));
+  let cache: ExtratoGuardado[] = [];
+  try { cache = await listarLocal(); } catch { /* sem IndexedDB: baixa sempre */ }
+  const porId = new Map(cache.map((c) => [c.id, c]));
+  const saida: ExtratoGuardado[] = [], baixados: ExtratoGuardado[] = [];
+  for (const e of extratos) {
+    const c = porId.get(e.id);
+    if (c && c.versao === e.versao) { saida.push(c); continue; }
+    const bytes = new Uint8Array(await (await pedir(`/extratos/${encodeURIComponent(e.id)}/dados`)).arrayBuffer());
+    const g: ExtratoGuardado = { id: e.id, nome: e.nome, caminho: e.caminho, competencias: e.competencias, bytes, tamanhoOriginal: e.tamanhoOriginal, importadoEm: e.importadoEm, versao: e.versao };
+    saida.push(g); baixados.push(g);
+  }
+  try { await sincronizarLocal(baixados, conhecidos); } catch { /* cache é opcional */ }
+  return saida;
+}
+
+async function sincronizarServidor(novos: ExtratoGuardado[], manter: Set<string>): Promise<void> {
+  for (const n of novos) {
+    const meta = { id: n.id, nome: n.nome, caminho: n.caminho, competencias: n.competencias, tamanhoOriginal: n.tamanhoOriginal };
+    const r = await pedir('/extratos', { method: 'POST', body: n.bytes as Uint8Array<ArrayBuffer>, headers: { 'Content-Type': 'application/octet-stream', 'X-CNES-Meta': encodeURIComponent(JSON.stringify(meta)) } });
+    n.versao = ((await r.json()) as { versao: string }).versao;
+  }
+  const ficam = new Set([...manter, ...novos.map((n) => n.id)]);
+  for (const id of conhecidos) if (!ficam.has(id)) await pedir(`/extratos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  conhecidos = ficam;
+  try { await sincronizarLocal(novos, ficam); } catch { /* cache é opcional */ }
+}
+
+async function apagarServidor(): Promise<void> {
+  await pedir('/extratos', { method: 'DELETE' });
+  conhecidos = new Set();
+  try { await apagarLocal(); } catch { /* cache é opcional */ }
+}
+
+export const listarGuardados = (): Promise<ExtratoGuardado[]> => EM_LINHA ? listarServidor() : listarLocal();
+export const sincronizar = (novos: ExtratoGuardado[], manter: Set<string>): Promise<void> => EM_LINHA ? sincronizarServidor(novos, manter) : sincronizarLocal(novos, manter);
+export const apagarTudo = (): Promise<void> => EM_LINHA ? apagarServidor() : apagarLocal();

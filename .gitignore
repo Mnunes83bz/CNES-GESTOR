@@ -3,3 +3,10 @@ node_modules/
 *.csv
 *.xlsx
 dados/
+
+# servidor online: dados, banco e segredo nunca vão para o git
+servidor/index.html
+servidor/dados/
+servidor/*.sqlite3
+servidor/segredo.txt
+servidor/__pycache__/
