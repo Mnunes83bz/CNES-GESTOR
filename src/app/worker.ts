@@ -3,7 +3,7 @@
 import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
-import { aquecer, CAMPOS, cruzar, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
+import { aquecer, CAMPOS, combinar, cruzar, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
@@ -302,33 +302,50 @@ function contexto(p: PedidoRel) {
   return [NOMES_ESCOPO[p.escopo], comps, descreverFiltros(p.def) && 'filtros: ' + descreverFiltros(p.def)].filter(Boolean).join(' · ');
 }
 
+/** Uma medida: o resultado como sempre. Várias: uma subcoluna por medida em cada coluna, e o total de cada uma. */
+function cruzarTodas(p: PedidoRel): { r: ReturnType<typeof cruzar>; medidaCol: string[] | null; origemCol: number[] | null } {
+  const ms = medidasDe(p.def);
+  const base = baseRel(p);
+  if (ms.length === 1) return { r: cruzar(base, p.def, redeDe), medidaCol: null, origemCol: null };
+  const rs = ms.map((m) => cruzar(base, { ...p.def, medida: m }, redeDe));
+  // Sem total entre competências para medidas que não se somam: aí o grupo Total sai.
+  const comTotal = !p.def.colunas.includes('comp');
+  const c = combinar(rs, ms, comTotal);
+  return { r: c.r, medidaCol: c.medidaCol, origemCol: c.origemCol };
+}
+
 function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean }) {
-  const x = cruzar(baseRel(p), p.def, redeDe);
-  const med = MEDIDAS.find((m) => m.id === p.def.medida)!;
+  const ms = medidasDe(p.def), multi = ms.length > 1;
+  const x = cruzarTodas(p).r;
+  if (multi) { p = { ...p, percentual: 'valor', variacao: false }; }
+  const med = multi
+    ? { rotulo: ms.map((m) => MEDIDAS.find((y) => y.id === m)!.rotulo).join(' e '), regra: ms.map((m) => { const y = MEDIDAS.find((z) => z.id === m)!; return `${y.rotulo}: ${y.regra}`; }).join(' ') }
+    : MEDIDAS.find((m) => m.id === p.def.medida)!;
   const pct = (v: number | null, i: number, j: number) => {
     if (v == null) return '';
     const den = p.percentual === 'linha' ? x.totLinha[i] : p.percentual === 'coluna' ? x.totColuna[j] : p.percentual === 'total' ? x.total : 0;
     return p.percentual === 'valor' ? v : den ? Math.round((v / den) * 1000) / 10 : 0;
   };
-  const rotCol = x.colunas.map((c) => c.join(' · ') || med.rotulo);
+  const rotCol = x.colunas.map((c) => c.filter(Boolean).join(' · ') || med.rotulo);
   const varCols = p.variacao && x.colunas.length >= 2 ? [`Variação (${x.colunas.at(-1)!.join('')} − ${x.colunas.at(-2)!.join('')})`, 'Variação (%)'] : [];
   const unidade = p.percentual === 'valor' ? '' : ` (% ${p.percentual === 'linha' ? 'da linha' : p.percentual === 'coluna' ? 'da coluna' : 'do total'})`;
   const semLinhas = !p.def.linhas.length;
-  const aditiva = p.def.medida === 'carga' || p.def.medida === 'registros';
-  const semTotLinha = !aditiva && p.def.colunas.includes('comp'), semTotCol = !aditiva && p.def.linhas.includes('comp');
-  const cab = [...(semLinhas ? [''] : p.def.linhas.map((c) => ROTULO_CAMPO[c])), ...(p.def.colunas.length ? rotCol : []), ...(semTotLinha ? [] : ['Total']), ...varCols];
+  const aditiva = ms.every((m) => m === 'carga' || m === 'registros');
+  const temCols = multi || p.def.colunas.length > 0;
+  const semTotLinha = multi || (!aditiva && p.def.colunas.includes('comp')), semTotCol = !aditiva && p.def.linhas.includes('comp');
+  const cab = [...(semLinhas ? [''] : p.def.linhas.map((c) => ROTULO_CAMPO[c])), ...(temCols ? rotCol : []), ...(semTotLinha ? [] : ['Total']), ...varCols];
   const corpo = semLinhas ? [] : x.linhas.map((lv, i) => {
-    const vs = p.def.colunas.length ? x.valores[i].map((v, j) => pct(v, i, j)) : [];
+    const vs = temCols ? x.valores[i].map((v, j) => pct(v, i, j)) : [];
     const tot = p.percentual === 'coluna' || p.percentual === 'total' ? (x.total ? Math.round((x.totLinha[i] / x.total) * 1000) / 10 : 0) : p.percentual === 'linha' ? 100 : x.totLinha[i];
     const va = varCols.length ? (() => { const a = x.valores[i].at(-2) ?? 0, b = x.valores[i].at(-1) ?? 0; return [b - a, a ? Math.round(((b - a) / a) * 1000) / 10 : '']; })() : [];
     return [...lv, ...vs, ...(semTotLinha ? [] : [tot]), ...va];
   });
-  const totais = [...(semLinhas ? ['Total'] : p.def.linhas.map((_, k) => (k === 0 ? 'Total' : ''))), ...(p.def.colunas.length ? x.totColuna.map((v, j) => (p.percentual === 'valor' ? v : p.percentual === 'linha' || p.percentual === 'total' ? (x.total ? Math.round((v / x.total) * 1000) / 10 : 0) : 100)) : []), ...(semTotLinha ? [] : [p.percentual === 'valor' ? x.total : 100])];
+  const totais = [...(semLinhas ? ['Total'] : p.def.linhas.map((_, k) => (k === 0 ? 'Total' : ''))), ...(temCols ? x.totColuna.map((v, j) => (p.percentual === 'valor' ? v : p.percentual === 'linha' || p.percentual === 'total' ? (x.total ? Math.round((v / x.total) * 1000) / 10 : 0) : 100)) : []), ...(semTotLinha ? [] : [p.percentual === 'valor' ? x.total : 100])];
   const q = x.qualidade;
   const sobre: (string | number)[][] = [
     ['Relatório', p.titulo], ['Medida', med.rotulo + unidade], ['Como é contado', med.regra], ['Recorte', contexto(p)],
     ['Linhas', p.def.linhas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'], ['Colunas', p.def.colunas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'],
-    ['Registros considerados', x.linhasConsideradas], ['Total geral', x.total],
+    ['Registros considerados', x.linhasConsideradas], ...(multi ? [] : [['Total geral', x.total]]),
     ['Totais', x.sobreposicaoLinhas || x.sobreposicaoColunas ? 'Recontados. Há entidades em mais de uma linha ou coluna; por isso a soma das células pode ser maior que o total.' : 'Recontados com a mesma regra da medida.'],
     ['Qualidade: vínculos à classificar', q.vinculosAC], ['Qualidade: categoria "Outros"', q.categoriaOutro], ['Qualidade: equipes à classificar', q.equipesAC],
     ['Qualidade: unidades fora da Regional_TAB', q.unidadesForaTabela], ['Qualidade: unidades com tipo à classificar', q.unidadesTipoAC],
@@ -411,8 +428,8 @@ self.onmessage = async (e: MessageEvent) => {
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'relatorio') {
       const t = performance.now();
-      const x = cruzar(baseRel(m), m.def, redeDe);
-      post({ tipo: 'relatorio', id: m.id, resultado: x, ms: Math.round(performance.now() - t), contexto: contexto(m), todas: usaTodasComps(m) });
+      const x = cruzarTodas(m);
+      post({ tipo: 'relatorio', id: m.id, resultado: x.r, medidaCol: x.medidaCol, origemCol: x.origemCol, ms: Math.round(performance.now() - t), contexto: contexto(m), todas: usaTodasComps(m) });
     } else if (m.tipo === 'valoresCampo') {
       const semEste = { ...m.def, filtros: { ...m.def.filtros, [m.campo]: [] } };
       const cont = new Map<string, number>();

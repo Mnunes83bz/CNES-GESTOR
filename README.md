@@ -67,6 +67,10 @@ npm run processar -- extrato.csv saida.json
 
 Os extratos do CNES trazem nomes e CNS de profissionais. Eles **nunca** devem ser versionados neste repositório: o `.gitignore` bloqueia arquivos `.csv`, `.xlsx` e a pasta `dados/`.
 
+## Várias medidas no mesmo relatório
+
+Em **Contar**, a medida principal; em **Mostrar também**, outras medidas (ex.: profissionais e carga horária). Cada coluna ganha uma subcoluna por medida, e o grupo **Total** traz o total de cada uma, recontado pela sua própria regra. Com mais de uma medida a tabela mostra só valores (sem %), e a variação entre competências fica para relatórios de uma medida.
+
 ## Regras da GTIR (tela Diagnóstico)
 
 A tela Diagnóstico lista o que está sem classificação na base (vínculos, famílias de CBO ainda não revisadas e tipos de equipe desconhecidos) e permite criar regras sem mexer no código:

@@ -79,3 +79,24 @@ describe('CBO em campos separados', () => {
     expect(x.linhas).toEqual([['MEDICO']]); expect(x.colunas).toEqual([['225142']]); expect(x.total).toBe(1);
   });
 });
+
+describe('várias medidas na mesma tabela', async () => {
+  const { combinar, medidasDe } = await import('../src/core/relatorio');
+  it('uma subcoluna por medida e o total de cada uma, cada medida pela sua regra', () => {
+    const d = def({ linhas: ['cnes'], colunas: ['categoria'], medida: 'profissionais', outrasMedidas: ['carga'] });
+    const ms = medidasDe(d);
+    const c = combinar(ms.map((m) => cruzar(so10, { ...d, medida: m }, rede)), ms, true);
+    expect(c.r.colunas).toEqual([['Médico', 'Profissionais'], ['Médico', 'Carga horária (h)'], ['Enfermeiro', 'Profissionais'], ['Enfermeiro', 'Carga horária (h)'], ['Total', 'Profissionais'], ['Total', 'Carga horária (h)']]);
+    // unidade 1: 1 médico com 40h (o mesmo vínculo em duas equipes conta uma vez) e 1 enfermeiro com 40h
+    expect(c.r.valores[0]).toEqual([1, 40, 1, 40, 2, 80]);
+    // total geral: 2 profissionais (o médico de duas unidades conta uma vez), 100h (40 + 20 + 40)
+    expect(c.r.totColuna.slice(-2)).toEqual([2, 100]);
+    expect(c.origemCol).toEqual([0, 0, 1, 1, -1, -1]);
+  });
+  it('sem colunas: uma coluna por medida', () => {
+    const d = def({ linhas: ['cnes'], medida: 'profissionais', outrasMedidas: ['carga'] });
+    const c = combinar(medidasDe(d).map((m) => cruzar(so10, { ...d, medida: m }, rede)), medidasDe(d), true);
+    expect(c.r.colunas).toEqual([['Profissionais'], ['Carga horária (h)']]);
+    expect(c.r.valores.map((v) => v)).toEqual([[2, 80], [1, 20]]);
+  });
+});

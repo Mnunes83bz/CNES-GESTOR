@@ -137,3 +137,6 @@ table.cruzada td.var{text-align:right;font-variant-numeric:tabular-nums}
 .chip-campo button[data-filtrar]{font-size:13px}
 .chip-campo button.filtrado{background:#f2d79b;color:#13334c;font-weight:700}
 .chip-campo button small{font-size:10px;margin-left:2px}
+.medidas-extra{display:flex;flex-direction:column;gap:4px;min-width:200px}
+.medidas-extra .rotulo-campo{font-size:12px;font-weight:600;color:#4f6575}
+.medidas-extra .zona-chips:empty{display:none}

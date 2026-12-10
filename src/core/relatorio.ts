@@ -154,7 +154,12 @@ export interface Definicao {
   colunas: CampoId[];
   filtros: Partial<Record<CampoId, string[]>>;
   medida: MedidaId;
+  /** Medidas mostradas ao lado da principal, em subcolunas (ex.: profissionais e carga horária). */
+  outrasMedidas?: MedidaId[];
 }
+
+/** Todas as medidas da definição, a principal primeiro, sem repetição. */
+export const medidasDe = (def: Definicao): MedidaId[] => [...new Set([def.medida, ...(def.outrasMedidas ?? [])])];
 
 export interface Resultado {
   linhas: string[][];          // chave de cada linha (um valor por campo de linha)
@@ -335,3 +340,53 @@ export const MODELOS_PRONTOS: Modelo[] = [
 
 /** Calcula de antemão as chaves de todas as linhas, para o primeiro relatório já sair rápido. */
 export function aquecer(ls: Linha[]) { for (const l of ls) ids(l); }
+
+
+// ---------- várias medidas na mesma tabela ----------
+
+export interface Combinado {
+  /** Tabela com uma subcoluna por medida em cada coluna, e um grupo "Total" com uma subcoluna por medida. */
+  r: Resultado;
+  /** Para cada coluna de r: a medida e a coluna de origem (-1 = total da linha). */
+  medidaCol: MedidaId[];
+  origemCol: number[];
+}
+
+/**
+ * Junta os resultados de várias medidas sobre a mesma base e a mesma montagem.
+ * Cada medida é calculada pela sua própria regra: nada é somado entre medidas.
+ */
+export function combinar(rs: Resultado[], medidas: MedidaId[], comTotal: boolean): Combinado {
+  const base = rs[0];
+  const K = Math.max(1, base.colunas.length ? base.colunas[0].length : 0);
+  const rot = (m: MedidaId) => MEDIDAS.find((x) => x.id === m)!.rotulo;
+  const chave = (v: string[]) => v.join(SEP);
+  const idxL = rs.map((r) => new Map(r.linhas.map((l, i) => [chave(l), i])));
+  const idxC = rs.map((r) => new Map(r.colunas.map((c, j) => [chave(c), j])));
+  const colunas: string[][] = [], medidaCol: MedidaId[] = [], origemCol: number[] = [];
+  const temCols = base.colunas.length > 0 && base.colunas[0].length > 0;
+  if (temCols) base.colunas.forEach((c, j) => medidas.forEach((m) => { colunas.push([...c, rot(m)]); medidaCol.push(m); origemCol.push(j); }));
+  if (comTotal || !temCols) medidas.forEach((m) => { colunas.push(temCols ? ['Total', ...Array(K - 1).fill(''), rot(m)] : [rot(m)]); medidaCol.push(m); origemCol.push(-1); });
+  const valor = (k: number, i: number, j: number) => {
+    const r = rs[k];
+    const ii = idxL[k].get(chave(base.linhas[i]));
+    if (ii === undefined) return null;
+    if (j < 0) return r.totLinha[ii];
+    const jj = idxC[k].get(chave(base.colunas[j]));
+    return jj === undefined ? null : r.valores[ii][jj];
+  };
+  const valores = base.linhas.map((_, i) => colunas.map((_, c) => valor(medidas.indexOf(medidaCol[c]), i, origemCol[c])));
+  const totColuna = colunas.map((_, c) => {
+    const k = medidas.indexOf(medidaCol[c]), j = origemCol[c];
+    if (j < 0) return rs[k].total;
+    const jj = idxC[k].get(chave(base.colunas[j]));
+    return jj === undefined ? 0 : rs[k].totColuna[jj];
+  });
+  return {
+    r: {
+      ...base, colunas, valores, totColuna,
+      sobreposicaoLinhas: rs.some((r) => r.sobreposicaoLinhas), sobreposicaoColunas: rs.some((r) => r.sobreposicaoColunas),
+    },
+    medidaCol, origemCol,
+  };
+}
