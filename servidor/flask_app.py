@@ -115,10 +115,19 @@ CREATE TABLE IF NOT EXISTS extratos (
   arquivo TEXT NOT NULL, importado_em TEXT NOT NULL, enviado_por TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS config (
   chave TEXT PRIMARY KEY, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL, por TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessoes (hash TEXT PRIMARY KEY, uid INTEGER NOT NULL, versao INTEGER NOT NULL, expira REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessoes (hash TEXT PRIMARY KEY, uid INTEGER NOT NULL, versao INTEGER NOT NULL, expira REAL NOT NULL,
+  ip TEXT, criada REAL, visto REAL);
 CREATE TABLE IF NOT EXISTS tentativas (chave TEXT NOT NULL, quando REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT);
+CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT, ip TEXT);
 """
+
+# Colunas que entraram depois da primeira versão: num banco que já existe (o do PythonAnywhere),
+# CREATE TABLE IF NOT EXISTS não mexe na tabela, então elas são acrescentadas aqui.
+COLUNAS_NOVAS = {
+    'usuarios': {'ultimo_ip': 'TEXT'},
+    'sessoes': {'ip': 'TEXT', 'criada': 'REAL', 'visto': 'REAL'},
+    'registro': {'ip': 'TEXT'},
+}
 
 
 def db() -> sqlite3.Connection:
@@ -140,10 +149,16 @@ def iniciar_banco() -> None:
     DADOS.mkdir(exist_ok=True)
     with sqlite3.connect(BANCO) as c:
         c.executescript(ESQUEMA)
+        for tabela, colunas in COLUNAS_NOVAS.items():
+            tem = {r[1] for r in c.execute(f'PRAGMA table_info({tabela})')}
+            for nome, tipo in colunas.items():
+                if nome not in tem:
+                    c.execute(f'ALTER TABLE {tabela} ADD COLUMN {nome} {tipo}')
 
 
 def registrar(acao: str, detalhe: str = '', login: str | None = None) -> None:
-    db().execute('INSERT INTO registro VALUES (?,?,?,?)', (agora(), login or (g.get('usuario') or {}).get('login'), acao, detalhe[:500]))
+    db().execute('INSERT INTO registro (quando,login,acao,detalhe,ip) VALUES (?,?,?,?,?)',
+                 (agora(), login or (g.get('usuario') or {}).get('login'), acao, detalhe[:500], ip()))
     # o registro guarda só os últimos 180 dias
     db().execute("DELETE FROM registro WHERE quando < ?", ((datetime.now(timezone.utc) - timedelta(days=180)).isoformat(),))
     db().commit()
@@ -192,6 +207,9 @@ def carregar_usuario():
         u = s and db().execute('SELECT * FROM usuarios WHERE id=?', (s['uid'],)).fetchone()
         if u and u['ativo'] and u['versao'] == s['versao']:
             g.usuario, g.sessao, g.token = dict(u), h, token
+            if (s['visto'] or 0) < time.time() - 60:  # "visto por último", gravado no máximo uma vez por minuto
+                db().execute('UPDATE sessoes SET visto=? WHERE hash=?', (time.time(), h))
+                db().commit()
     # Proteção contra CSRF: toda escrita precisa do cabeçalho que só a própria página envia.
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.headers.get('X-CNES') != '1':
         abort(403)
@@ -272,8 +290,10 @@ def hash_sessao(token: str) -> str:
 def nova_sessao(uid: int, versao: int) -> str:
     """Abre uma sessão no banco e devolve o token. O banco guarda só o hash do token."""
     token = secrets.token_urlsafe(32)
-    db().execute('DELETE FROM sessoes WHERE expira<?', (time.time(),))
-    db().execute('INSERT INTO sessoes VALUES (?,?,?,?)', (hash_sessao(token), uid, versao, time.time() + VALIDADE_SESSAO))
+    agora_ = time.time()
+    db().execute('DELETE FROM sessoes WHERE expira<?', (agora_,))
+    db().execute('INSERT INTO sessoes (hash,uid,versao,expira,ip,criada,visto) VALUES (?,?,?,?,?,?,?)',
+                 (hash_sessao(token), uid, versao, agora_ + VALIDADE_SESSAO, ip(), agora_, agora_))
     db().commit()
     return token
 
@@ -281,6 +301,34 @@ def nova_sessao(uid: int, versao: int) -> str:
 def publico(u) -> dict:
     return {'login': u['login'], 'nome': u['nome'], 'admin': bool(u['admin']), 'ativo': bool(u['ativo']),
             'trocarSenha': bool(u['trocar_senha']), 'criadoEm': u['criado_em'], 'ultimoAcesso': u['ultimo_acesso']}
+
+
+def chave_login(login: str) -> str:
+    """Começo das chaves de tentativas de um login (uma por IP de onde ele tentou)."""
+    return f'u:{login}|'
+
+
+def bloqueios_ativos() -> list[dict]:
+    """Logins e IPs com senhas erradas nos últimos 15 minutos, do mais recente para o mais antigo."""
+    rs = db().execute('SELECT chave, COUNT(*) n, MAX(quando) ultima FROM tentativas WHERE quando>=? GROUP BY chave ORDER BY ultima DESC',
+                      (time.time() - TENTATIVAS_JANELA,)).fetchall()
+    out = []
+    for r in rs:
+        if r['chave'].startswith('u:'):
+            login, _, ip_ = r['chave'][2:].partition('|')
+            maximo = TENTATIVAS_MAX
+        else:
+            login, ip_, maximo = None, r['chave'][3:], TENTATIVAS_MAX_IP
+        primeira = db().execute('SELECT MIN(quando) FROM tentativas WHERE chave=? AND quando>=?',
+                                (r['chave'], time.time() - TENTATIVAS_JANELA)).fetchone()[0]
+        out.append({'chave': r['chave'], 'login': login, 'ip': ip_, 'tentativas': r['n'], 'maximo': maximo,
+                    'bloqueado': r['n'] >= maximo, 'ultima': quando_iso(r['ultima']),
+                    'liberaEm': quando_iso(primeira + TENTATIVAS_JANELA)})
+    return out
+
+
+def quando_iso(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
 
 # ---------------------------------------------------------------- página
 
@@ -311,14 +359,14 @@ def entrar():
     # A senha é sempre conferida (contra o hash falso quando o login não serve), para o tempo ser o mesmo.
     senha_ok = check_password_hash(u['hash'] if valido else HASH_FALSO, senha)
     if not (valido and senha_ok):
-        registrar('login recusado', meu_ip, login=login[:40])
+        registrar('login recusado', login=login[:40])
         return jsonify(erro='Usuário ou senha incorretos.'), 401
     # Senha certa: a tentativa reservada não conta, e os erros anteriores deste login neste IP são perdoados.
     db().executemany('DELETE FROM tentativas WHERE rowid=?', [(i,) for i in reservadas])
     db().execute('DELETE FROM tentativas WHERE chave=?', (f'u:{login}|{meu_ip}',))
-    db().execute('UPDATE usuarios SET ultimo_acesso=? WHERE id=?', (agora(), u['id']))
+    db().execute('UPDATE usuarios SET ultimo_acesso=?, ultimo_ip=? WHERE id=?', (agora(), meu_ip, u['id']))
     db().commit()
-    registrar('entrou', meu_ip, login=login)
+    registrar('entrou', login=login)
     return jsonify(usuario=publico(u), token=nova_sessao(u['id'], u['versao']))
 
 
@@ -362,7 +410,13 @@ def trocar_senha():
 @app.get('/api/usuarios')
 @exige_admin
 def usuarios():
-    return jsonify(usuarios=[publico(u) for u in db().execute('SELECT * FROM usuarios ORDER BY nome')])
+    conectados = dict(db().execute('SELECT uid, COUNT(*) FROM sessoes WHERE expira>? GROUP BY uid', (time.time(),)).fetchall())
+    bloqueados = {b['login'] for b in bloqueios_ativos() if b['bloqueado'] and b['login']}
+    lista = []
+    for u in db().execute('SELECT * FROM usuarios ORDER BY nome'):
+        lista.append({**publico(u), 'ultimoIp': u['ultimo_ip'], 'conectado': conectados.get(u['id'], 0),
+                      'bloqueado': u['login'] in bloqueados})
+    return jsonify(usuarios=lista)
 
 
 def senha_provisoria() -> str:
@@ -397,20 +451,24 @@ def alterar_usuario(login: str):
         abort(404)
     d = request.get_json(silent=True) or {}
     acao = d.get('acao')
-    if u['id'] == g.usuario['id'] and acao in ('desativar', 'tirarAdmin'):
+    if u['id'] == g.usuario['id'] and acao in ('desativar', 'tirarAdmin', 'novaSenha', 'encerrarSessoes'):
         return jsonify(erro='Você não pode fazer isso com o próprio usuário.'), 400
     resp: dict = {'ok': True}
     if acao == 'novaSenha':
         prov = senha_provisoria()
         db().execute('UPDATE usuarios SET hash=?, trocar_senha=1, versao=versao+1 WHERE id=?', (generate_password_hash(prov), u['id']))
+        # quem estava bloqueado por errar a senha pode entrar na hora com a provisória
+        db().execute("DELETE FROM tentativas WHERE substr(chave,1,?)=?", (len(chave_login(login)), chave_login(login)))
         resp['senhaProvisoria'] = prov
     elif acao in ('desativar', 'ativar'):
         db().execute('UPDATE usuarios SET ativo=?, versao=versao+1 WHERE id=?', (1 if acao == 'ativar' else 0, u['id']))
     elif acao in ('tornarAdmin', 'tirarAdmin'):
         db().execute('UPDATE usuarios SET admin=? WHERE id=?', (1 if acao == 'tornarAdmin' else 0, u['id']))
+    elif acao == 'encerrarSessoes':
+        pass  # só apaga as sessões, logo abaixo
     else:
         abort(400)
-    if acao in ('novaSenha', 'desativar'):
+    if acao in ('novaSenha', 'desativar', 'encerrarSessoes'):
         db().execute('DELETE FROM sessoes WHERE uid=?', (u['id'],))  # a versão nova já derruba; isto só limpa
     db().commit()
     registrar(acao, login)
@@ -420,8 +478,59 @@ def alterar_usuario(login: str):
 @app.get('/api/registro')
 @exige_admin
 def ver_registro():
-    rs = db().execute('SELECT * FROM registro ORDER BY quando DESC LIMIT 300').fetchall()
+    login = request.args.get('login', '').strip().lower()[:80]
+    sql, args = 'SELECT * FROM registro', []
+    if login:
+        sql, args = sql + ' WHERE login=? OR detalhe=?', [login, login]
+    rs = db().execute(sql + ' ORDER BY quando DESC LIMIT 500', args).fetchall()
     return jsonify(registro=[dict(r) for r in rs])
+
+
+@app.get('/api/sessoes')
+@exige_admin
+def ver_sessoes():
+    """Quem está conectado agora. O id é só o começo do hash do token: serve para encerrar, não para entrar."""
+    rs = db().execute('SELECT s.*, u.login, u.nome FROM sessoes s JOIN usuarios u ON u.id=s.uid '
+                      'WHERE s.expira>? AND s.versao=u.versao AND u.ativo=1 ORDER BY COALESCE(s.visto,s.criada) DESC', (time.time(),)).fetchall()
+    return jsonify(sessoes=[{'id': r['hash'][:16], 'login': r['login'], 'nome': r['nome'], 'ip': r['ip'],
+                             'desde': r['criada'] and quando_iso(r['criada']), 'visto': r['visto'] and quando_iso(r['visto']),
+                             'expira': quando_iso(r['expira']), 'esta': r['hash'] == g.sessao} for r in rs])
+
+
+@app.post('/api/sessoes/<id_>/encerrar')
+@exige_admin
+def encerrar_sessao(id_: str):
+    if not re.fullmatch(r'[0-9a-f]{16}', id_):
+        abort(400)
+    r = db().execute('SELECT s.hash, u.login FROM sessoes s JOIN usuarios u ON u.id=s.uid WHERE substr(s.hash,1,16)=?', (id_,)).fetchone()
+    if not r:
+        return jsonify(erro='Essa sessão já foi encerrada.'), 404
+    if r['hash'] == g.sessao:
+        return jsonify(erro='Esta é a sua sessão atual. Para sair, use o botão Sair.'), 400
+    db().execute('DELETE FROM sessoes WHERE hash=?', (r['hash'],))
+    db().commit()
+    registrar('encerrou sessão', r['login'])
+    return jsonify(ok=True)
+
+
+@app.get('/api/bloqueios')
+@exige_admin
+def ver_bloqueios():
+    return jsonify(bloqueios=bloqueios_ativos(), maximo=TENTATIVAS_MAX, maximoIp=TENTATIVAS_MAX_IP,
+                   janelaMinutos=TENTATIVAS_JANELA // 60)
+
+
+@app.post('/api/bloqueios/desbloquear')
+@exige_admin
+def desbloquear():
+    chave = str((request.get_json(silent=True) or {}).get('chave', ''))[:200]
+    if not chave.startswith(('u:', 'ip:')):
+        abort(400)
+    n = db().execute('DELETE FROM tentativas WHERE chave=?', (chave,)).rowcount
+    db().commit()
+    if n:
+        registrar('desbloqueou', chave[2:] if chave.startswith('u:') else chave[3:])
+    return jsonify(ok=True)
 
 # ---------------------------------------------------------------- configurações compartilhadas
 

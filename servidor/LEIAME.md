@@ -13,6 +13,7 @@ O repositório pode ser público porque só tem código. Nomes, CNS e extratos f
 ## Segurança e LGPD
 
 - Só quem tem usuário e senha vê a ferramenta e os dados. Não há cadastro aberto: quem cria usuários é o administrador, pela tela **Equipe**.
+- A janela **Equipe** é o painel de acesso do administrador: redefinir senha (gera uma provisória e obriga a trocar), desativar ou reativar, mudar o perfil, desconectar; ver quem está conectado e de qual IP; histórico de entradas, saídas e senhas erradas (180 dias); e desbloquear quem errou a senha demais.
 - Senhas guardadas com hash; senha provisória obrigatória no primeiro acesso; bloqueio de 15 minutos depois de 8 senhas erradas para o mesmo usuário vindas do mesmo IP (ou 40 do mesmo IP, somando todos os usuários). Quem está em outro IP continua entrando com a senha certa.
 - HTTPS obrigatório. A sessão é um token que vale 12 horas e cai quando a senha muda (nos outros computadores) ou o usuário é desativado.
 - O servidor só aceita pedidos vindos da tela publicada (`https://mnunes83bz.github.io`); para mudar, defina `CNES_ORIGENS`.

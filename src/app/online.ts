@@ -43,12 +43,27 @@ const ESTILO = `
 .conta button{background:transparent;border:1px solid #4d7290;color:#c9dbe4;border-radius:6px;padding:4px 8px;font-size:12px;min-height:32px}
 .conta button:hover{background:#1b4562;color:#fff}
 .aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60}
-dialog.dlg-equipe{border:0;border-radius:16px;padding:24px;width:min(760px,95vw);max-height:90vh}
+dialog.dlg-equipe{border:0;border-radius:16px;padding:24px;width:min(1040px,96vw);max-height:92vh}
 dialog.dlg-equipe::backdrop{background:rgba(19,51,76,.5)}
-.dlg-equipe h2{margin:0 0 4px;color:#13334c}.dlg-equipe table{min-width:0;margin:12px 0}
+.dlg-equipe h2{margin:0 0 4px;color:#13334c}.dlg-equipe h3{margin:18px 0 8px;font-size:15px;color:#13334c}.dlg-equipe table{min-width:0;margin:8px 0}
+.dlg-equipe .topo{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.dlg-equipe .abas{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid #d6e3df;margin:16px 0 12px}
+.dlg-equipe .abas button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;font:inherit;font-size:14px;font-weight:600;color:#4f6575;cursor:pointer;min-height:44px}
+.dlg-equipe .abas button[aria-selected=true]{color:#13334c;border-bottom-color:#1d6f7f}
+.dlg-equipe .abas .atualizar{margin-left:auto;font-weight:500;font-size:13px}
 .dlg-equipe .linha{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.dlg-equipe .filtros{gap:16px}.dlg-equipe select{font:inherit;font-size:14px;padding:8px;border:1px solid #c9d9d4;border-radius:8px;min-height:44px;background:#fff}
 .dlg-equipe .linha label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#4f6575}
-.dlg-equipe td button{font-size:12px;padding:4px 8px;margin:2px;border:1px solid #c9d9d4;background:#fff;border-radius:6px;min-height:30px}
+.dlg-equipe td{vertical-align:top}.dlg-equipe td small{color:#4f6575}
+.dlg-equipe td button{font-size:12px;padding:4px 8px;margin:2px;border:1px solid #c9d9d4;background:#fff;border-radius:6px;min-height:30px;cursor:pointer}
+.dlg-equipe td button:hover{background:#eef5f3}.dlg-equipe td button.link{border:0;background:none;color:#1d6f7f;text-decoration:underline;padding:2px}
+.dlg-equipe tr.apagada td{opacity:.6}.dlg-equipe tr.erro-linha td{background:#fff5f4}
+.dlg-equipe .rolar{max-height:52vh;overflow:auto}
+.dlg-equipe .selo{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin:1px 0;white-space:nowrap}
+.selo.verde{background:#e3f4ec;color:#17603f}.selo.cinza{background:#eceff1;color:#4f5b62}.selo.vermelho{background:#fde7e5;color:#a3261b}
+.selo.amarelo{background:#fff3d6;color:#7a5200}.selo.azul{background:#e3eefa;color:#1d4f86}
+.dlg-equipe .cinza-txt{color:#7b8d99}.dlg-equipe .vazio{padding:24px;text-align:center;color:#4f6575;background:#f5f8f7;border-radius:10px}
+.dlg-equipe .dlg-erro{color:#a3261b;margin:4px 0;min-height:0}.dlg-equipe .dlg-erro:empty{display:none}
 .dlg-equipe .senha{background:#e8f4f1;border:1px solid #a9c9be;border-radius:10px;padding:12px;margin:8px 0;font-size:14px}
 .dlg-equipe .senha code{font-size:16px;font-weight:700;user-select:all}
 `;
@@ -178,48 +193,168 @@ function montarConta(u: Usuario) {
   div.querySelector('[data-equipe]')?.addEventListener('click', () => void abrirEquipe(u));
 }
 
+interface Pessoa extends Usuario { ultimoIp: string | null; conectado: number; bloqueado: boolean }
+interface Sessao { id: string; login: string; nome: string; ip: string | null; desde: string | null; visto: string | null; expira: string; esta: boolean }
+interface Bloqueio { chave: string; login: string | null; ip: string; tentativas: number; maximo: number; bloqueado: boolean; ultima: string; liberaEm: string }
+interface Registro { quando: string; login: string | null; acao: string; detalhe: string | null; ip: string | null }
+
+type Aba = 'pessoas' | 'conectados' | 'acessos' | 'bloqueios';
+const ABAS: [Aba, string][] = [['pessoas', 'Pessoas'], ['conectados', 'Conectados agora'], ['acessos', 'Histórico de acessos'], ['bloqueios', 'Bloqueios']];
+
+/** Como cada linha do registro aparece no histórico. d = detalhe (em geral, o usuário afetado). */
+const ROTULOS: Record<string, (d: string) => string> = {
+  'entrou': () => 'Entrou', 'saiu': () => 'Saiu', 'login recusado': () => 'Senha errada', 'trocou a senha': () => 'Trocou a própria senha',
+  'criou usuário': (d) => `Cadastrou ${d}`, 'novaSenha': (d) => `Redefiniu a senha de ${d}`, 'desativar': (d) => `Desativou ${d}`,
+  'ativar': (d) => `Reativou ${d}`, 'tornarAdmin': (d) => `Tornou ${d} administrador`, 'tirarAdmin': (d) => `Tirou ${d} de administrador`,
+  'encerrarSessoes': (d) => `Desconectou ${d}`, 'encerrou sessão': (d) => `Encerrou uma sessão de ${d}`, 'desbloqueou': (d) => `Desbloqueou ${d}`,
+  'alterou configuração': () => 'Alterou uma configuração', 'enviou extrato': (d) => `Enviou extrato ${d}`,
+  'baixou extrato': (d) => `Baixou extrato ${d}`, 'apagou extrato': (d) => `Apagou extrato ${d}`, 'apagou toda a base': () => 'Apagou toda a base',
+};
+const TIPOS: Record<string, (a: string) => boolean> = {
+  todos: () => true, entradas: (a) => a === 'entrou' || a === 'saiu', erros: (a) => a === 'login recusado',
+  admin: (a) => !['entrou', 'saiu', 'login recusado', 'trocou a senha', 'baixou extrato', 'enviou extrato', 'alterou configuração'].includes(a),
+};
+/** Perguntas antes das ações que tiram alguém do sistema. */
+const CONFIRMAR: Record<string, (nome: string) => string> = {
+  novaSenha: (n) => `Redefinir a senha de ${n}? A senha atual deixa de valer, a pessoa é desconectada e vai precisar da senha provisória que aparecerá aqui.`,
+  desativar: (n) => `Desativar ${n}? A pessoa é desconectada e não consegue mais entrar até ser reativada.`,
+  encerrarSessoes: (n) => `Desconectar ${n} agora? Ela pode entrar de novo com a própria senha.`,
+  tirarAdmin: (n) => `Tirar ${n} de administrador? Ela deixa de ver a janela Equipe e de apagar a base.`,
+};
+
 async function abrirEquipe(eu: Usuario) {
   let dlg = document.querySelector<HTMLDialogElement>('dialog.dlg-equipe');
   if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'dlg-equipe'; document.body.append(dlg); }
   const d = dlg;
-  let senhaMostrada = '';
-  const desenhar = async () => {
-    let us: Usuario[] = [], extr = { totalBytes: 0, limiteBytes: 1 };
-    try { us = (await api<{ usuarios: Usuario[] }>('/usuarios')).usuarios; extr = await api('/extratos'); }
-    catch (err) { d.innerHTML = `<p>${esc((err as Error).message)}</p><button class="btn" data-fechar>Fechar</button>`; d.querySelector('[data-fechar]')!.addEventListener('click', () => d.close()); return; }
+  let aba: Aba = 'pessoas', aviso = '', filtroLogin = '', filtroTipo = 'todos';
+  const data = (s: string | null) => s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+  const hora = (s: string) => new Date(s).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const selo = (txt: string, cor: string) => `<span class="selo ${cor}">${txt}</span>`;
+  const botao = (acao: string, login: string, txt: string, extra = '') => `<button type="button" data-acao="${acao}" data-login="${esc(login)}"${extra}>${txt}</button>`;
+
+  const conteudoPessoas = async () => {
+    const [{ usuarios: us }, extr] = await Promise.all([api<{ usuarios: Pessoa[] }>('/usuarios'), api<{ totalBytes: number; limiteBytes: number }>('/extratos')]);
     const mb = (b: number) => (b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
-    const data = (s: string | null) => s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
-    d.innerHTML = `
-      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2>Equipe</h2>
-      <p class="sub">Base no servidor: ${mb(extr.totalBytes)} de ${mb(extr.limiteBytes)} MB. Passando do limite, a competência mais antiga sai sozinha.</p></div>
-      <button class="btn fantasma" type="button" data-fechar>Fechar</button></div>
-      ${senhaMostrada}
-      <div class="tabela-caixa"><table><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Último acesso</th><th></th></tr></thead><tbody>
-      ${us.map((u) => `<tr${u.ativo ? '' : ' style="opacity:.55"'}><td>${esc(u.nome)}</td><td>${esc(u.login)}</td><td>${u.admin ? 'Administrador' : 'Equipe'}${u.ativo ? '' : ' (desativado)'}${u.trocarSenha && u.ativo ? '<br><small>senha provisória</small>' : ''}</td><td>${data(u.ultimoAcesso)}</td>
-        <td>${u.login === eu.login ? '' : `<button data-acao="novaSenha" data-login="${esc(u.login)}">Nova senha</button>
-        <button data-acao="${u.ativo ? 'desativar' : 'ativar'}" data-login="${esc(u.login)}">${u.ativo ? 'Desativar' : 'Reativar'}</button>
-        <button data-acao="${u.admin ? 'tirarAdmin' : 'tornarAdmin'}" data-login="${esc(u.login)}">${u.admin ? 'Tirar admin' : 'Tornar admin'}</button>`}</td></tr>`).join('')}
+    return `<p class="sub">${us.filter((u) => u.ativo).length} pessoas ativas. Base no servidor: ${mb(extr.totalBytes)} de ${mb(extr.limiteBytes)} MB.</p>
+      <div class="tabela-caixa"><table><thead><tr><th>Pessoa</th><th>Perfil</th><th>Situação</th><th>Último acesso</th><th>Ações</th></tr></thead><tbody>
+      ${us.map((u) => {
+        const eu_ = u.login === eu.login;
+        const selos = [
+          u.ativo ? selo('Ativo', 'verde') : selo('Desativado', 'cinza'),
+          u.bloqueado ? selo('Bloqueado', 'vermelho') : '',
+          u.ativo && u.trocarSenha ? selo('Senha provisória', 'amarelo') : '',
+          u.conectado ? selo(u.conectado > 1 ? `Conectado (${u.conectado})` : 'Conectado agora', 'azul') : '',
+        ].join(' ');
+        const acoes = eu_ ? '<small class="cinza-txt">você</small>' : [
+          u.ativo ? botao('novaSenha', u.login, 'Redefinir senha') : '',
+          u.conectado ? botao('encerrarSessoes', u.login, 'Desconectar') : '',
+          u.bloqueado ? `<button type="button" data-ir="bloqueios">Ver bloqueio</button>` : '',
+          botao(u.ativo ? 'desativar' : 'ativar', u.login, u.ativo ? 'Desativar' : 'Reativar'),
+          botao(u.admin ? 'tirarAdmin' : 'tornarAdmin', u.login, u.admin ? 'Tirar admin' : 'Tornar admin'),
+        ].join('');
+        return `<tr${u.ativo ? '' : ' class="apagada"'}><td><b>${esc(u.nome)}</b><br><small>${esc(u.login)}</small></td>
+          <td>${u.admin ? 'Administrador' : 'Equipe'}</td><td>${selos}</td>
+          <td>${data(u.ultimoAcesso)}${u.ultimoIp ? `<br><small>IP ${esc(u.ultimoIp)}</small>` : ''}</td>
+          <td class="acoes-linha">${acoes}${eu_ ? '' : `<br><button type="button" class="link" data-ir="acessos" data-login="${esc(u.login)}">Ver acessos</button>`}</td></tr>`;
+      }).join('')}
       </tbody></table></div>
+      <h3>Cadastrar pessoa</h3>
       <form class="linha" data-novo><label>Nome<input name="nome" required maxlength="80"></label><label>Usuário<input name="login" required pattern="[a-z0-9._\\-]{3,40}" placeholder="ex.: maria.silva" autocapitalize="none"></label>
-      <label style="flex-direction:row;align-items:center;gap:6px;min-height:44px"><input type="checkbox" name="admin" style="min-height:0"> Administrador</label><button class="btn" type="submit">Adicionar</button></form>
-      <p class="dlg-erro" style="color:#a3261b;margin:4px 0 0" role="alert"></p>`;
-    d.querySelector('[data-fechar]')!.addEventListener('click', () => d.close());
+      <label style="flex-direction:row;align-items:center;gap:6px;min-height:44px"><input type="checkbox" name="admin" style="min-height:0"> Administrador</label><button class="btn" type="submit">Adicionar</button></form>`;
+  };
+
+  const conteudoConectados = async () => {
+    const { sessoes } = await api<{ sessoes: Sessao[] }>('/sessoes');
+    if (!sessoes.length) return '<p class="vazio">Ninguém conectado agora.</p>';
+    return `<p class="sub">Cada linha é um navegador com o sistema aberto. A sessão dura até 12 horas; “Encerrar” desconecta só aquele navegador.</p>
+      <div class="tabela-caixa"><table><thead><tr><th>Pessoa</th><th>IP</th><th>Entrou em</th><th>Último movimento</th><th>Sessão vale até</th><th></th></tr></thead><tbody>
+      ${sessoes.map((s) => `<tr><td><b>${esc(s.nome)}</b><br><small>${esc(s.login)}</small></td><td>${esc(s.ip || 'não registrado')}</td>
+        <td>${data(s.desde)}</td><td>${data(s.visto)}</td><td>${data(s.expira)}</td>
+        <td>${s.esta ? '<small class="cinza-txt">este navegador</small>' : `<button type="button" data-sessao="${esc(s.id)}" data-nome="${esc(s.nome)}">Encerrar</button>`}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  };
+
+  const conteudoAcessos = async () => {
+    const [{ usuarios: us }, { registro }] = await Promise.all([
+      api<{ usuarios: Pessoa[] }>('/usuarios'),
+      api<{ registro: Registro[] }>(`/registro${filtroLogin ? `?login=${encodeURIComponent(filtroLogin)}` : ''}`),
+    ]);
+    const linhas = registro.filter((r) => TIPOS[filtroTipo]!(r.acao));
+    const ipDe = (r: Registro) => r.ip || (r.acao === 'entrou' || r.acao === 'login recusado' ? r.detalhe : '') || '';
+    const det = (r: Registro) => (r.acao === 'entrou' || r.acao === 'login recusado') ? '' : (r.detalhe || '');
+    return `<div class="linha filtros">
+        <label>Pessoa<select data-filtro="login"><option value="">Todas</option>${us.map((u) => `<option value="${esc(u.login)}"${u.login === filtroLogin ? ' selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></label>
+        <label>O que aconteceu<select data-filtro="tipo">${[['todos', 'Tudo'], ['entradas', 'Entradas e saídas'], ['erros', 'Senhas erradas'], ['admin', 'Ações de administrador']].map(([v, t]) => `<option value="${v}"${v === filtroTipo ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        <p class="sub" style="margin:0 0 10px">${linhas.length} registro${linhas.length === 1 ? '' : 's'}. O servidor guarda os últimos 180 dias.</p></div>
+      ${linhas.length ? `<div class="tabela-caixa rolar"><table><thead><tr><th>Data e hora</th><th>Usuário</th><th>O que aconteceu</th><th>IP</th></tr></thead><tbody>
+      ${linhas.map((r) => `<tr${r.acao === 'login recusado' ? ' class="erro-linha"' : ''}><td>${data(r.quando)}</td><td>${esc(r.login || '')}</td>
+        <td>${esc((ROTULOS[r.acao] || ((x: string) => `${r.acao} ${x}`))(det(r)).trim())}</td><td>${esc(ipDe(r))}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="vazio">Nada encontrado com esses filtros.</p>'}`;
+  };
+
+  const conteudoBloqueios = async () => {
+    const { bloqueios: todos, maximo, maximoIp, janelaMinutos } = await api<{ bloqueios: Bloqueio[]; maximo: number; maximoIp: number; janelaMinutos: number }>('/bloqueios');
+    // A contagem por IP (qualquer usuário) só aparece quando passa do limite de um usuário: antes disso ela repete a linha da pessoa.
+    const bloqueios = todos.filter((b) => b.login || b.bloqueado || b.tentativas > maximo);
+    return `<p class="sub">Depois de ${maximo} senhas erradas do mesmo usuário no mesmo IP (ou ${maximoIp} de um mesmo IP, com qualquer usuário), o acesso fica travado e libera sozinho em ${janelaMinutos} minutos. Aqui você libera na hora. Se a pessoa esqueceu a senha, use “Redefinir senha” na aba Pessoas: isso também desbloqueia.</p>
+      ${bloqueios.length ? `<div class="tabela-caixa"><table><thead><tr><th>Usuário</th><th>IP</th><th>Senhas erradas</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${bloqueios.map((b) => `<tr><td>${b.login ? esc(b.login) : '<i>qualquer usuário</i>'}</td><td>${esc(b.ip)}</td><td>${b.tentativas} de ${b.maximo}<br><small>última às ${hora(b.ultima)}</small></td>
+        <td>${b.bloqueado ? `${selo('Bloqueado', 'vermelho')}<br><small>libera sozinho às ${hora(b.liberaEm)}</small>` : selo('Em observação', 'amarelo')}</td>
+        <td><button type="button" data-desbloquear="${esc(b.chave)}">${b.bloqueado ? 'Desbloquear' : 'Zerar contagem'}</button></td></tr>`).join('')}
+      </tbody></table></div>` : `<p class="vazio">Nenhum bloqueio agora. Ninguém errou a senha nos últimos ${janelaMinutos} minutos.</p>`}`;
+  };
+
+  const desenhar = async () => {
+    let corpo = '';
+    try { corpo = await { pessoas: conteudoPessoas, conectados: conteudoConectados, acessos: conteudoAcessos, bloqueios: conteudoBloqueios }[aba](); }
+    catch (err) { corpo = `<p class="dlg-erro">${esc((err as Error).message)}</p>`; }
+    d.innerHTML = `
+      <div class="topo"><div><h2>Equipe e acessos</h2><p class="sub" style="margin:0">Quem entra no CNES Gestor, de onde e quando.</p></div>
+      <button class="btn fantasma" type="button" data-fechar>Fechar</button></div>
+      <div class="abas" role="tablist">${ABAS.map(([k, t]) => `<button type="button" role="tab" aria-selected="${k === aba}" data-aba="${k}">${t}</button>`).join('')}
+      <button type="button" class="atualizar" data-atualizar title="Atualizar">Atualizar</button></div>
+      ${aviso}<p class="dlg-erro" role="alert"></p>
+      <div class="painel">${corpo}</div>`;
     const erro = d.querySelector('.dlg-erro')!;
-    d.querySelectorAll<HTMLButtonElement>('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
-      try {
-        const r = await api<{ senhaProvisoria?: string }>(`/usuarios/${encodeURIComponent(b.dataset.login!)}`, 'POST', { acao: b.dataset.acao });
-        senhaMostrada = r.senhaProvisoria ? caixaSenha(b.dataset.login!, r.senhaProvisoria) : '';
-        await desenhar();
-      } catch (err) { erro.textContent = (err as Error).message; }
+    const falhou = (err: unknown) => { erro.textContent = (err as Error).message; };
+    d.querySelector('[data-fechar]')!.addEventListener('click', () => d.close());
+    d.querySelector('[data-atualizar]')!.addEventListener('click', () => { aviso = ''; void desenhar(); });
+    d.querySelectorAll<HTMLButtonElement>('[data-aba]').forEach((b) => b.addEventListener('click', () => { aba = b.dataset.aba as Aba; aviso = ''; void desenhar(); }));
+    d.querySelectorAll<HTMLButtonElement>('[data-ir]').forEach((b) => b.addEventListener('click', () => {
+      aba = b.dataset.ir as Aba; aviso = '';
+      if (aba === 'acessos') { filtroLogin = b.dataset.login || ''; filtroTipo = 'todos'; }
+      void desenhar();
     }));
-    d.querySelector<HTMLFormElement>('[data-novo]')!.addEventListener('submit', async (e) => {
+    d.querySelectorAll<HTMLButtonElement>('[data-acao]').forEach((b) => b.addEventListener('click', async () => {
+      const login = b.dataset.login!, acao = b.dataset.acao!;
+      const nome = b.closest('tr')?.querySelector('b')?.textContent || login;
+      if (CONFIRMAR[acao] && !confirm(CONFIRMAR[acao]!(nome))) return;
+      try {
+        const r = await api<{ senhaProvisoria?: string }>(`/usuarios/${encodeURIComponent(login)}`, 'POST', { acao });
+        aviso = r.senhaProvisoria ? caixaSenha(login, r.senhaProvisoria) : '';
+        await desenhar();
+      } catch (err) { falhou(err); }
+    }));
+    d.querySelectorAll<HTMLButtonElement>('[data-sessao]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm(`Encerrar esta sessão de ${b.dataset.nome}? Aquele navegador volta para a tela de login.`)) return;
+      try { await api(`/sessoes/${b.dataset.sessao}/encerrar`, 'POST'); await desenhar(); } catch (err) { falhou(err); }
+    }));
+    d.querySelectorAll<HTMLButtonElement>('[data-desbloquear]').forEach((b) => b.addEventListener('click', async () => {
+      try { await api('/bloqueios/desbloquear', 'POST', { chave: b.dataset.desbloquear }); await desenhar(); } catch (err) { falhou(err); }
+    }));
+    d.querySelectorAll<HTMLSelectElement>('[data-filtro]').forEach((s) => s.addEventListener('change', () => {
+      if (s.dataset.filtro === 'login') filtroLogin = s.value; else filtroTipo = s.value;
+      void desenhar();
+    }));
+    d.querySelector<HTMLFormElement>('[data-novo]')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target as HTMLFormElement);
+      const login = String(fd.get('login')).trim().toLowerCase();
       try {
-        const r = await api<{ senhaProvisoria: string }>('/usuarios', 'POST', { nome: fd.get('nome'), login: String(fd.get('login')).trim().toLowerCase(), admin: fd.get('admin') === 'on' });
-        senhaMostrada = caixaSenha(String(fd.get('login')).trim().toLowerCase(), r.senhaProvisoria);
+        const r = await api<{ senhaProvisoria: string }>('/usuarios', 'POST', { nome: fd.get('nome'), login, admin: fd.get('admin') === 'on' });
+        aviso = caixaSenha(login, r.senhaProvisoria);
         await desenhar();
-      } catch (err) { erro.textContent = (err as Error).message; }
+      } catch (err) { falhou(err); }
     });
   };
   const caixaSenha = (login: string, s: string) => `<div class="senha">Senha provisória de <b>${esc(login)}</b>: <code>${esc(s)}</code><br><small>Passe pessoalmente ou por mensagem direta. Ela só aparece agora; no primeiro acesso a pessoa cria a própria senha.</small></div>`;
