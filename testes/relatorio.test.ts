@@ -72,3 +72,10 @@ describe('mesmo campo nas colunas e no filtro', () => {
     expect(d.linhas).toHaveLength(1);
   });
 });
+
+describe('CBO em campos separados', () => {
+  it('código e descrição separados, cruzados e filtrados', () => {
+    const x = cruzar(so10, def({ linhas: ['cboDescricao'], colunas: ['cboCodigo'], filtros: { cboFamilia: ['2251'] } }), rede);
+    expect(x.linhas).toEqual([['MEDICO']]); expect(x.colunas).toEqual([['225142']]); expect(x.total).toBe(1);
+  });
+});

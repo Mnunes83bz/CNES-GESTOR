@@ -12,7 +12,7 @@ import type { Linha } from './processar';
 
 export type CampoId =
   | 'comp' | 'municipio' | 'regional' | 'rede' | 'unidade' | 'cnes' | 'tipoUnidade' | 'natureza'
-  | 'tipoEquipe' | 'situacao' | 'equipe' | 'categoria' | 'cbo' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
+  | 'tipoEquipe' | 'situacao' | 'equipe' | 'categoria' | 'cbo' | 'cboCodigo' | 'cboDescricao' | 'cboFamilia' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
 
 export interface Campo { id: CampoId; rotulo: string; grupo: string }
 
@@ -29,7 +29,10 @@ export const CAMPOS: Campo[] = [
   { id: 'situacao', rotulo: 'Situação da equipe', grupo: 'Equipe' },
   { id: 'equipe', rotulo: 'Equipe', grupo: 'Equipe' },
   { id: 'categoria', rotulo: 'Categoria', grupo: 'Profissional' },
-  { id: 'cbo', rotulo: 'CBO', grupo: 'Profissional' },
+  { id: 'cbo', rotulo: 'CBO (código e descrição)', grupo: 'Profissional' },
+  { id: 'cboCodigo', rotulo: 'Código CBO', grupo: 'Profissional' },
+  { id: 'cboDescricao', rotulo: 'Descrição CBO', grupo: 'Profissional' },
+  { id: 'cboFamilia', rotulo: 'Família CBO (4 dígitos)', grupo: 'Profissional' },
   { id: 'vinculo', rotulo: 'Vínculo', grupo: 'Profissional' },
   { id: 'vinculoCnes', rotulo: 'Vínculo (texto do CNES)', grupo: 'Profissional' },
   { id: 'faixaCh', rotulo: 'Faixa de carga horária', grupo: 'Profissional' },
@@ -63,6 +66,9 @@ function calcularValor(l: Linha, c: CampoId): string {
     case 'equipe': return l.chaveEquipe ? `${l.equipe} · INE ${l.ine || '—'}` : 'Sem equipe';
     case 'categoria': return ROTULO_CAT[l.cat] ?? l.cat;
     case 'cbo': return l.codCbo ? `${l.codCbo} ${l.descCbo}`.trim() : '(sem CBO)';
+    case 'cboCodigo': return l.codCbo || '(sem CBO)';
+    case 'cboDescricao': return l.descCbo || (l.codCbo ? '(sem descrição)' : '(sem CBO)');
+    case 'cboFamilia': return l.codCbo ? l.codCbo.slice(0, 4) : '(sem CBO)';
     case 'vinculo': return l.vin;
     case 'vinculoCnes': return l.vinRaw || '(vazio)';
     case 'faixaCh': return faixaCh(l.ch);
