@@ -140,3 +140,8 @@ table.cruzada td.var{text-align:right;font-variant-numeric:tabular-nums}
 .medidas-extra{display:flex;flex-direction:column;gap:4px;min-width:200px}
 .medidas-extra .rotulo-campo{font-size:12px;font-weight:600;color:#4f6575}
 .medidas-extra .zona-chips:empty{display:none}
+/* Configurações */
+.abas{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #dbe6e2}
+.abas button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;min-height:44px;font-weight:600;color:#4f6575;margin-bottom:-1px}
+.abas button[aria-selected="true"]{color:#176a86;border-bottom-color:#176a86}
+.logo-vazio-cfg{display:inline-flex;align-items:center;justify-content:center;min-width:220px;height:60px;padding:0 12px;border:1px dashed #9db3bd;border-radius:8px;color:#6b8291;font-size:12px}

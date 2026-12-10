@@ -5,16 +5,17 @@ import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
 import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
-import { competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
+import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 import { apagarTudo, compactar, descompactar, listarGuardados, sincronizar, type ExtratoGuardado } from './guardar';
-import { aplicarRegras, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
+import { aplicarRegras, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
 let regional: Config['regional'] = CONFIG_PADRAO.regional;
 let regras: Regra[] = [];
-const montarCfg = (rs: Regra[]) => aplicarRegras({ ...CONFIG_PADRAO, regional }, rs);
+let rede: Config['rede'] = CONFIG_PADRAO.rede;
+const montarCfg = (rs: Regra[]) => aplicarRegras({ ...CONFIG_PADRAO, regional, rede }, rs);
 let cabBase: string[] = [];
 let nomesArquivos: string[] = [];
 let todasBase: string[][] = [];
@@ -247,6 +248,44 @@ function reprocessar(origem: string) {
   post({ tipo: 'reprocessado', origem, ms: Math.round(performance.now() - t) });
 }
 
+// ---------- recorte da rede (Configurações) ----------
+function contarRede(ls: Linha[], c: Config) {
+  const r = ls.filter((l) => naRede(l, c));
+  return { registros: r.length, profissionais: new Set(r.map((l) => l.cns).filter(Boolean)).size, unidades: new Set(r.map((l) => l.cnes)).size };
+}
+function simularRede(nova: Config['rede'], comp: string) {
+  const ls = comp ? linhas.filter((l) => l.comp === comp) : linhas;
+  const contar = (f: (l: Linha) => string) => { const m = new Map<string, number>(); for (const l of ls) { const v = f(l); if (v) m.set(v, (m.get(v) ?? 0) + 1); } return [...m].sort((a, b) => b[1] - a[1]); };
+  return {
+    antes: contarRede(ls, cfg), depois: contarRede(ls, { ...cfg, rede: nova }),
+    municipios: contar((l) => l.municipio).slice(0, 200).map(([v]) => v),
+    gestoes: contar((l) => String(l.gestao).trim().toUpperCase()).map(([v]) => v),
+  };
+}
+
+/** Quantos registros da base usam cada código das tabelas de classificação, e como o código aparece no extrato. */
+function usoTabelas() {
+  const acc = { vinculo: new Map<string, Map<string, number>>(), cbo: new Map<string, Map<string, number>>(), equipe: new Map<string, Map<string, number>>() };
+  const somar = (t: keyof typeof acc, k: string, ex: string) => { if (!k) return; let m = acc[t].get(k); if (!m) acc[t].set(k, (m = new Map())); m.set(ex, (m.get(ex) ?? 0) + 1); };
+  const prefixos = Object.keys(cfg.vinculos).sort((a, b) => b.length - a.length);
+  const cacheVin = new Map<string, string>();
+  for (const l of linhas) {
+    const cv = codigoInicial(l.vinRaw);
+    let kv = cacheVin.get(cv);
+    if (kv === undefined) { kv = prefixos.find((p) => cv.startsWith(p)) ?? ''; cacheVin.set(cv, kv); }
+    somar('vinculo', kv, l.vinRaw);
+    const kc = cfg.cbo[l.codCbo] ? l.codCbo : cfg.cbo[l.codCbo.slice(0, 4)] ? l.codCbo.slice(0, 4) : '';
+    somar('cbo', kc, `${l.codCbo} ${l.descCbo}`.trim());
+    const ke = codigoEquipe(l.eqRaw);
+    if (cfg.tiposEquipe[ke]) somar('equipe', ke, l.eqRaw);
+  }
+  const fechar = (m: Map<string, Map<string, number>>) => Object.fromEntries([...m].map(([k, ex]) => {
+    const ord = [...ex].sort((a, b) => b[1] - a[1]);
+    return [k, { registros: ord.reduce((s, [, n]) => s + n, 0), exemplo: ord[0][0] + (ord.length > 1 ? ` (e mais ${ord.length - 1} ${ord.length > 2 ? 'variações' : 'variação'})` : '') }];
+  }));
+  return { vinculo: fechar(acc.vinculo), cbo: fechar(acc.cbo), equipe: fechar(acc.equipe) };
+}
+
 // ---------- diagnóstico ----------
 const daComp = (comp: string) => (comp ? linhas.filter((l) => l.comp === comp) : linhas);
 /** Pertence ao recorte escolhido? (o diagnóstico olha a base toda e marca o que cai no recorte) */
@@ -395,6 +434,14 @@ self.onmessage = async (e: MessageEvent) => {
       regional = m.lista;
       cfg = montarCfg(regras);
       reprocessar('regional');
+    } else if (m.tipo === 'rede') {
+      rede = m.rede;
+      cfg = montarCfg(regras);
+      reprocessar('rede');
+    } else if (m.tipo === 'usoTabelas') {
+      post({ tipo: 'usoTabelas', id: m.id, uso: usoTabelas() });
+    } else if (m.tipo === 'simularRede') {
+      post({ tipo: 'redeSimulada', id: m.id, ...simularRede(m.rede, m.comp) });
     } else if (m.tipo === 'regras') {
       regras = m.regras;
       cfg = montarCfg(regras);

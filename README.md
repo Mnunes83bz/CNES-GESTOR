@@ -4,7 +4,7 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios e Diagnóstico. Em construção: Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Diagnóstico e Configurações.
 
 ## Como usar
 
@@ -91,3 +91,11 @@ python3 validacao/recalcular_relatorios.py relatorios_motor.json relatorios_moto
 ```
 
 Com o extrato de 10/2026: 69.462 números comparados nos três modos de análise, zero diferenças; 4.210 células da rede com o detalhe batendo com o número.
+
+## Configurações
+
+- **Recorte da rede principal**: município, natureza jurídica, gestão e se exige atender SUS. Antes de salvar, a tela mostra quantos profissionais, unidades e registros entram com o novo recorte.
+- **Tabelas de classificação em uso**: vínculos, CBO e tipos de equipe, com a origem de cada linha (padrão, regra da GTIR ou aguardando decisão), quantos registros usam o código e como ele aparece no extrato. “Alterar” abre o mesmo diálogo de regra do Diagnóstico.
+- **Logotipo do PDF**.
+- **Cópia de segurança**: exporta e restaura num .json a Regional_TAB, as regras, os modelos de relatório, o logotipo e o recorte. Não leva extratos, nomes nem CNS. A restauração pode ser desfeita.
+- **Dados guardados**: apagar a base guardada ou voltar todas as configurações ao padrão (também pode ser desfeito).

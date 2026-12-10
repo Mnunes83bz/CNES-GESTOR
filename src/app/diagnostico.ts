@@ -298,6 +298,11 @@ export function iniciarDiagnostico(ctx: Contexto) {
     pedir,
     regras: () => st.regras,
     info: () => st.info,
+    /** Abre o diálogo de regra para um código (usado pela tela Configurações). */
+    editarCodigo(tipo: TipoRegra, codigo: string) {
+      const original = st.regras.find((r) => r.tipo === tipo && r.codigo === codigo);
+      abrirRegra({ tipo, codigos: [codigo], original });
+    },
     reprocessado(ms: number) { avisar(`${$('rgAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); },
     arquivoPronto() { const b = $<HTMLButtonElement>('btnExportarDiag'); b.disabled = !st.diag; b.textContent = 'Exportar pendências (XLSX)'; },
     onMensagem(m: { tipo: string; [k: string]: unknown }): boolean {
