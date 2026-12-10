@@ -50,27 +50,48 @@ async function lerCsv(arquivo: File, onLinhas: (n: number) => void): Promise<str
   return out;
 }
 
-async function carregar(arquivos: File[], caminhos: string[] = []) {
+interface Lido { nome: string; caminho: string; cab: string[]; linhas: string[][]; competencias: string[]; semCompetencia: number; competenciaNome: string }
+/** Arquivos que formam a base atual. Uma importação nova se soma a eles. */
+let guardados: Lido[] = [];
+
+async function carregar(arquivos: File[], caminhos: string[] = [], substituir = false) {
   const t0 = performance.now();
   const totalBytes = arquivos.reduce((s, a) => s + a.size, 0);
-  const lidos: { nome: string; caminho: string; cab: string[]; linhas: string[][] }[] = [];
+  const novos: Lido[] = [];
   let bytesAntes = 0;
   for (const a of arquivos) {
     const aoa = await lerCsv(a, (n) => passo('leitura', bytesAntes + Math.min(a.size, (n / 100000) * a.size), totalBytes));
     bytesAntes += a.size;
     passo('leitura', bytesAntes, totalBytes);
-    lidos.push({ nome: a.name, caminho: caminhos[lidos.length] || a.name, cab: aoa[0] ?? [], linhas: aoa.slice(1) });
+    const cab = aoa[0] ?? [], ls = aoa.slice(1);
+    // Competência de dentro do arquivo (dt_comp), que é a que vale; a do nome da pasta só confere.
+    const h = cab.map(norm);
+    const iComp = h.indexOf('dt_comp'), iAno = h.indexOf('dt_ano');
+    const comps = new Map<string, number>();
+    for (const r of ls) { const c = competencia(iComp >= 0 ? r[iComp] : '', iAno >= 0 ? r[iAno] : ''); comps.set(c, (comps.get(c) ?? 0) + 1); }
+    const caminho = caminhos[novos.length] || a.name;
+    novos.push({ nome: a.name, caminho, cab, linhas: ls, competencias: [...comps.keys()].filter(Boolean).sort(), semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(caminho) });
   }
   const tLeitura = performance.now() - t0;
+
+  // A importação se soma à base. Uma competência que já estava na base é trocada pela do arquivo novo.
+  const compsNovas = new Set(novos.flatMap((f) => f.competencias));
+  const anteriores = substituir ? [] : guardados;
+  const trocados = anteriores.filter((f) => f.competencias.some((c) => compsNovas.has(c)));
+  const mantidos = anteriores.filter((f) => !trocados.includes(f));
+  const substituidas = [...new Set(trocados.flatMap((f) => f.competencias).filter((c) => compsNovas.has(c)))].sort();
+  // Competências de um arquivo trocado que não vieram no arquivo novo saem junto: avisar.
+  const perdidas = [...new Set(trocados.flatMap((f) => f.competencias).filter((c) => !compsNovas.has(c)))].sort();
+  guardados = [...mantidos, ...novos];
 
   // União das colunas por nome normalizado e marcação de duplicatas por arquivo.
   passo('deduplicação', 0, 1);
   const cab: string[] = [];
   const pos = new Map<string, number>();
-  for (const f of lidos) for (const h of f.cab) { const k = norm(h); if (k && !pos.has(k)) { pos.set(k, cab.length); cab.push(h); } }
+  for (const f of guardados) for (const h of f.cab) { const k = norm(h); if (k && !pos.has(k)) { pos.set(k, cab.length); cab.push(h); } }
   const vistas = new Set<string>();
   const todas: string[][] = [];
-  const resumoArquivos = lidos.map((f) => {
+  const resumoArquivos = guardados.map((f) => {
     const mapa = f.cab.map((h) => pos.get(norm(h)));
     let dup = 0;
     for (const r of f.linhas) {
@@ -80,13 +101,7 @@ async function carregar(arquivos: File[], caminhos: string[] = []) {
       if (vistas.has(k)) { dup++; continue; }
       vistas.add(k); todas.push(nova);
     }
-    // Competência de dentro do arquivo (dt_comp), que é a que vale; a do nome da pasta só confere.
-    const h = f.cab.map(norm);
-    const iComp = h.indexOf('dt_comp'), iAno = h.indexOf('dt_ano');
-    const comps = new Map<string, number>();
-    for (const r of f.linhas) { const c = competencia(iComp >= 0 ? r[iComp] : '', iAno >= 0 ? r[iAno] : ''); comps.set(c, (comps.get(c) ?? 0) + 1); }
-    const competencias = [...comps.keys()].filter(Boolean).sort();
-    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias, semCompetencia: comps.get('') ?? 0, competenciaNome: competenciaDoNome(f.caminho) };
+    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: novos.includes(f) };
   });
   // Mesma competência em dois arquivos diferentes (ex.: o mesmo mês baixado em dias diferentes):
   // as linhas que mudaram entre um download e outro seriam contadas duas vezes.
@@ -97,7 +112,7 @@ async function carregar(arquivos: File[], caminhos: string[] = []) {
 
   passo('classificação', 0, 1);
   const t1 = performance.now();
-  cabBase = cab; todasBase = todas; nomesArquivos = arquivos.map((a) => a.name);
+  cabBase = cab; todasBase = todas; nomesArquivos = guardados.map((f) => f.caminho);
   const r = processar(cab, todas, cfg);
   linhas = r.linhas;
   const tClass = performance.now() - t1;
@@ -112,6 +127,8 @@ async function carregar(arquivos: File[], caminhos: string[] = []) {
     tipo: 'pronto',
     arquivos: resumoArquivos,
     repetidas,
+    substituidas,
+    perdidas,
     total: linhas.length,
     municipios: new Set(linhas.map((l) => l.municipio)).size,
     colunas,
@@ -298,7 +315,8 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
-    if (m.tipo === 'arquivos') await carregar(m.arquivos, m.caminhos);
+    if (m.tipo === 'arquivos') await carregar(m.arquivos, m.caminhos, m.substituir);
+    else if (m.tipo === 'limpar') { guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' }); }
     else if (m.tipo === 'painel') {
       const t = performance.now();
       const p = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));

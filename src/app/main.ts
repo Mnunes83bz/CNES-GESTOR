@@ -17,8 +17,9 @@ const pct = (a: number, b: number) => (b ? ((a / b) * 100).toLocaleString('pt-BR
 const worker = new Worker(URL.createObjectURL(new Blob([CODIGO_WORKER], { type: 'text/javascript' })));
 
 interface Pronto {
-  arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string }[];
+  arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];
   repetidas: { comp: string; arquivos: string[] }[];
+  substituidas: string[]; perdidas: string[];
   total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
@@ -134,6 +135,7 @@ zona.addEventListener('drop', async (e) => {
   try { const { entradas, temPasta } = await lerSoltos(e.dataTransfer); enviar(entradas, temPasta); }
   catch { if (e.dataTransfer.files.length) enviar(e.dataTransfer.files); }
 });
+$('btnLimparBase').addEventListener('click', () => worker.postMessage({ tipo: 'limpar' }));
 $('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
 $('btnEscolherPasta').addEventListener('click', () => $<HTMLInputElement>('entradaPasta').click());
 $<HTMLInputElement>('entradaPasta').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files, true); i.value = ''; });
@@ -149,10 +151,14 @@ function desenharImportado(p: Pronto) {
     a.competenciaNome && a.competencias.length && !a.competencias.includes(a.competenciaNome) ? `Atenção: a pasta indica ${competenciaExibicao(a.competenciaNome)}, mas o arquivo é de ${a.competencias.map(competenciaExibicao).join(', ')}. Confira se o arquivo está na pasta certa.` : '',
     a.semCompetencia ? `${fmt(a.semCompetencia)} linhas sem competência.` : '',
   ].filter(Boolean);
-  $('listaBases').innerHTML = (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
+  const trocas = [
+    p.substituidas.length ? `<div class="base"><div><b>Competência ${p.substituidas.map(competenciaExibicao).join(', ')} substituída</b><small>Já estava na base; ficou a do arquivo importado agora.</small></div></div>` : '',
+    p.perdidas.length ? `<div class="base aviso"><div><b>Competência ${p.perdidas.map(competenciaExibicao).join(', ')} saiu da base</b><small>Ela estava no mesmo arquivo de uma competência substituída. Importe-a de novo se precisar.</small></div></div>` : '',
+  ].join('');
+  $('listaBases').innerHTML = trocas + (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
     + p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
     ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
-    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b><small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div></div>`).join('')
+    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b>${a.novo ? ' <span class="selo">novo</span>' : ''}<small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div></div>`).join('')
     + `<p class="sub">Base atual: <b>${fmt(p.total)}</b> registros · ${fmt(p.municipios)} municípios · competência ${p.competencias.map(competenciaExibicao).join(', ') || 'não identificada'}.</p>`;
   $('listaColunas').innerHTML = p.colunas.map((c) => `<li><span>${esc(c.rotulo)}</span><b class="${c.ok ? 'ok' : 'falta'}">${c.ok ? 'OK' : 'Ausente'}</b></li>`).join('')
     + `<li><span>CBO com código reconhecido</span><b class="${p.cboReconhecido > 0.99 ? 'ok' : 'falta'}">${pct(p.cboReconhecido, 1)}</b></li>`;
@@ -160,6 +166,7 @@ function desenharImportado(p: Pronto) {
   $('notaColunas').textContent = faltaSus ? 'Sem a coluna “Atende SUS”, a rede é definida só por município, natureza e gestão.' : 'Todas as colunas usadas para definir a rede estão presentes.';
   $('cartaoColunas').classList.remove('oculto');
   $('btnIrDashboard').classList.remove('oculto');
+  $('btnLimparBase').classList.remove('oculto');
   // controles do painel
   $<HTMLSelectElement>('selComp').innerHTML = p.competencias.map((c) => `<option value="${esc(c)}">${esc(competenciaExibicao(c))}</option>`).join('') || '<option value="">—</option>';
   estado.comp = p.competencias[0] ?? '';
@@ -579,6 +586,7 @@ worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
   if (relatorios.onMensagem(m) || diagnostico.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
+  else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
   else if (m.tipo === 'pronto') { estado.pronto = m as Pronto; desenharImportado(m as Pronto); }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
