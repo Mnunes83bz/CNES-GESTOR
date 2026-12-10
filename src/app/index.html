@@ -19,7 +19,7 @@
     <button type="button" data-pagina="equipes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/></svg>Equipes</span><span class="contador oculto" id="contadorEquipes"></span></button>
     <button type="button" data-pagina="unidades"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="contador oculto" id="contadorUnid"></span></button>
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
-    <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span><span class="breve">em breve</span></button>
+    <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="breve">em breve</span></button>
     <button type="button" disabled><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span><span class="breve">em breve</span></button>
   </nav>
@@ -180,6 +180,63 @@
     </section>
   </div>
 </section>
+
+<!-- RELATÓRIOS -->
+<section id="pagRelatorios" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+  <div class="cabecalho"><div><h1>Relatórios</h1><p class="sub" id="relSub">Monte uma tabela cruzando campos em linhas e colunas, ou comece por um modelo.</p></div></div>
+  <div class="vazio" id="relVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para montar relatórios.</div>
+  <div id="relConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <div class="cartao">
+      <div class="filtros" style="padding:0">
+        <label class="largo">Modelo<select id="relModelo"></select></label>
+        <button type="button" class="btn fantasma" id="relSalvarModelo">Salvar como modelo</button>
+        <button type="button" class="btn fantasma oculto" id="relExcluirModelo">Excluir modelo</button>
+        <button type="button" class="btn fantasma" id="relExportarModelos">Exportar modelos</button>
+        <button type="button" class="btn fantasma" id="relImportarModelos">Importar modelos</button>
+        <input type="file" id="entradaModelos" accept=".json" hidden>
+      </div>
+      <p class="sub" id="relModeloDescr" style="margin:8px 0 0"></p>
+    </div>
+    <div class="cartao">
+      <h2 style="margin-bottom:4px">Montar</h2>
+      <p class="sub" style="margin:0 0 12px">Arraste os campos para Linhas, Colunas ou Filtros, ou use “+ Adicionar”. Clique num filtro para escolher os valores.</p>
+      <div class="paleta" id="relPaleta" aria-label="Campos disponíveis"></div>
+      <div class="zonas">
+        <div class="zona" data-zona="linhas"><div class="zona-topo"><b>Linhas</b><select data-add="linhas" aria-label="Adicionar campo às linhas"></select></div><div class="zona-chips" id="zonaLinhas"></div></div>
+        <div class="zona" data-zona="colunas"><div class="zona-topo"><b>Colunas</b><select data-add="colunas" aria-label="Adicionar campo às colunas"></select></div><div class="zona-chips" id="zonaColunas"></div></div>
+        <div class="zona" data-zona="filtros"><div class="zona-topo"><b>Filtros</b><select data-add="filtros" aria-label="Adicionar filtro"></select></div><div class="zona-chips" id="zonaFiltros"></div></div>
+      </div>
+      <div class="filtros" style="padding:12px 0 0">
+        <label>Contar<select id="relMedida"></select></label>
+        <label>Mostrar<select id="relPercentual"><option value="valor">Valores</option><option value="linha">% da linha</option><option value="coluna">% da coluna</option><option value="total">% do total</option></select></label>
+        <label>Ordenar linhas<select id="relOrdem"><option value="natural">Pela ordem dos campos</option><option value="maior">Maior total primeiro</option><option value="menor">Menor total primeiro</option></select></label>
+        <label>Mostrar linhas<select id="relTop"><option value="0">Todas</option><option value="10">10 primeiras</option><option value="20">20 primeiras</option><option value="50">50 primeiras</option></select></label>
+        <label>Competências<select id="relComps"><option value="sel">Só a selecionada no topo</option><option value="todas">Todas as importadas</option></select></label>
+        <button type="button" class="btn fantasma" id="relLimpar">Limpar montagem</button>
+      </div>
+      <p class="sub" id="relRegra" style="margin:8px 0 0;font-size:12px"></p>
+    </div>
+    <div class="cartao" id="relResultado">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px">
+        <div style="min-width:0"><h2 id="relTitulo">Resultado</h2><p class="sub" id="relContexto" style="margin:4px 0 0"></p></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <label class="sub" style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="relComNomes"> Incluir nomes e CNS ao exportar detalhes</label>
+          <button type="button" class="btn fantasma" id="relPdf" disabled>PDF</button>
+          <button type="button" class="btn" id="relXlsx" disabled>Exportar XLSX</button>
+        </div>
+      </div>
+      <div id="relAvisos" style="display:flex;flex-direction:column;gap:8px;margin-top:12px"></div>
+      <p class="sub oculto" id="relCalculando">Calculando…</p>
+      <div class="tabela-caixa" style="max-height:640px;overflow:auto;margin-top:12px"><table id="relTabela" class="cruzada"></table></div>
+      <div class="paginacao"><span class="sub" id="relContagem"></span><span><button type="button" class="btn fantasma" id="relAnterior">Anterior</button> <button type="button" class="btn fantasma" id="relProxima">Próxima</button></span></div>
+      <p class="sub" id="relQualidade" style="font-size:12px;margin:10px 0 0"></p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:13px" class="sub">Logotipo no PDF: <span id="relLogoStatus">nenhum</span>
+        <button type="button" class="btn fantasma" id="relLogo" style="min-height:36px;padding:6px 12px">Carregar imagem</button>
+        <button type="button" class="btn fantasma oculto" id="relLogoRemover" style="min-height:36px;padding:6px 12px">Remover</button>
+        <input type="file" id="entradaLogo" accept="image/png,image/jpeg,image/svg+xml" hidden></div>
+    </div>
+  </div>
+</section>
 </main>
 </div>
 <dialog id="dlgEquipe" aria-labelledby="dlgTitulo">
@@ -208,6 +265,16 @@
     <div style="flex:3 1 380px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Equipes</h2><div class="tabela-caixa"><table id="dlgUnidEquipes"></table></div></div>
     <div style="flex:1 1 200px;min-width:0"><h2 style="font-size:15px;margin:0 0 8px">Profissionais por categoria</h2><ul class="checagem" id="dlgUnidCats"></ul></div>
   </div>
+</dialog>
+<dialog id="dlgFiltro" aria-labelledby="dlgFiltroTitulo">
+  <div class="dlg-topo"><div><h2 id="dlgFiltroTitulo"></h2><p class="sub" style="margin:4px 0 0">Marque os valores que entram no relatório. Os números são registros no recorte atual.</p></div><button type="button" class="btn fantasma" id="dlgFiltroFechar">Fechar</button></div>
+  <div class="filtros" style="padding:0 0 12px"><label class="largo">Buscar<input type="search" id="dlgFiltroBusca"></label><button type="button" class="btn fantasma" id="dlgFiltroTodos">Marcar todos</button><button type="button" class="btn fantasma" id="dlgFiltroNenhum">Desmarcar todos</button><button type="button" class="btn" id="dlgFiltroAplicar">Aplicar</button></div>
+  <div id="dlgFiltroLista" class="lista-valores"></div>
+</dialog>
+<dialog id="dlgDetalhe" aria-labelledby="dlgDetTitulo">
+  <div class="dlg-topo"><div><h2 id="dlgDetTitulo"></h2><p class="sub" id="dlgDetSub" style="margin:4px 0 0"></p></div><div style="display:flex;gap:8px"><button type="button" class="btn" id="dlgDetExportar">Exportar XLSX</button><button type="button" class="btn fantasma" id="dlgDetFechar">Fechar</button></div></div>
+  <div class="tabela-caixa" style="max-height:60vh;overflow:auto"><table id="dlgDetTabela"></table></div>
+  <p class="sub" id="dlgDetNota" style="font-size:12px"></p>
 </dialog>
 <script>/*JS*/</script>
 </body>

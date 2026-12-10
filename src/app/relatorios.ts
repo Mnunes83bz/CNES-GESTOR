@@ -1,0 +1,424 @@
+// Tela Relatórios: montagem por clique ou arraste, filtros por valor, detalhe de cada número,
+// modelos prontos e salvos, exportação XLSX e PDF.
+import { CAMPOS, MEDIDAS, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
+import { SETOR } from '../exportar/xlsx';
+
+export interface Contexto {
+  worker: Worker;
+  esc: (s: unknown) => string;
+  fmt: (n: number) => string;
+  pronto: () => boolean;
+  escopo: () => string;
+  comp: () => string;
+  setEscopo: (e: string) => void;
+  carimbo: () => Record<string, string>;
+  temVariasComps: () => boolean;
+}
+
+type Zona = 'linhas' | 'colunas' | 'filtros';
+interface Opcoes { percentual: 'valor' | 'linha' | 'coluna' | 'total'; ordem: 'natural' | 'maior' | 'menor'; top: number; comps: 'sel' | 'todas' }
+interface ModeloSalvo extends Definicao { id: string; nome: string; escopo?: string; opcoes?: Partial<Opcoes>; descricao?: string }
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const CHAVE_MODELOS = 'cnesGestor.modelos.v1', CHAVE_LOGO = 'cnesGestor.logo.v1';
+const POR_PAGINA = 200;
+
+export function iniciarRelatorios(ctx: Contexto) {
+  const { esc, fmt, worker } = ctx;
+  const st = {
+    def: { linhas: ['regional'], colunas: ['categoria'], filtros: {}, medida: 'profissionais' } as Definicao,
+    op: { percentual: 'valor', ordem: 'natural', top: 0, comps: 'sel' } as Opcoes,
+    modelo: 'p1',
+    res: null as Resultado | null,
+    contexto: '',
+    pagina: 0,
+    pedido: 0,
+    filtroAberto: null as CampoId | null,
+    valores: [] as [string, number][],
+    marcados: new Set<string>(),
+    detalhePedido: null as { linha: string[] | null; coluna: string[] | null; titulo: string } | null,
+  };
+
+  // ---------- modelos ----------
+  const lerSalvos = (): ModeloSalvo[] => { try { return JSON.parse(localStorage.getItem(CHAVE_MODELOS) || '[]'); } catch { return []; } };
+  const gravarSalvos = (ms: ModeloSalvo[]) => { try { localStorage.setItem(CHAVE_MODELOS, JSON.stringify(ms)); return true; } catch { return false; } };
+  const todosModelos = (): (Modelo | ModeloSalvo)[] => [...MODELOS_PRONTOS, ...lerSalvos()];
+
+  function popularModelos() {
+    const grupos = new Map<string, (Modelo | ModeloSalvo)[]>();
+    for (const m of MODELOS_PRONTOS) { if (!grupos.has(m.grupo)) grupos.set(m.grupo, []); grupos.get(m.grupo)!.push(m); }
+    const salvos = lerSalvos();
+    $<HTMLSelectElement>('relModelo').innerHTML = '<option value="">Personalizado (montagem livre)</option>'
+      + [...grupos.entries()].map(([g, ms]) => `<optgroup label="${esc(g)}">${ms.map((m) => `<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join('')}</optgroup>`).join('')
+      + (salvos.length ? `<optgroup label="Meus modelos">${salvos.map((m) => `<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join('')}</optgroup>` : '');
+    $<HTMLSelectElement>('relModelo').value = st.modelo;
+    const atual = todosModelos().find((m) => m.id === st.modelo);
+    $('relModeloDescr').textContent = atual ? (atual.descricao ?? 'Modelo salvo por você.') + (atual.escopo ? ` Usa o modo “${atual.escopo === 'alvo_estadual' ? 'Vínculos estaduais da rede' : atual.escopo === 'estadual' ? 'Toda a base estadual' : 'Rede FMS Niterói'}”.` : '') : 'Montagem livre: escolha os campos abaixo.';
+    $('relExcluirModelo').classList.toggle('oculto', !salvos.some((m) => m.id === st.modelo));
+  }
+  function aplicarModelo(id: string) {
+    st.modelo = id;
+    const m = todosModelos().find((x) => x.id === id);
+    if (m) {
+      st.def = { linhas: [...m.linhas], colunas: [...m.colunas], filtros: JSON.parse(JSON.stringify(m.filtros)), medida: m.medida };
+      st.op = { percentual: 'valor', ordem: 'natural', top: 0, comps: m.colunas.includes('comp') || m.linhas.includes('comp') ? 'todas' : 'sel', ...((m as ModeloSalvo).opcoes ?? {}) };
+      if (m.escopo && m.escopo !== ctx.escopo()) ctx.setEscopo(m.escopo);
+    }
+    popularModelos(); desenharMontagem(); pedir();
+  }
+  $('relModelo').addEventListener('change', (e) => aplicarModelo((e.target as HTMLSelectElement).value));
+  $('relSalvarModelo').addEventListener('click', () => {
+    const atual = todosModelos().find((m) => m.id === st.modelo);
+    const nome = (window.prompt?.('Nome do modelo:', atual && lerSalvos().some((s) => s.id === atual.id) ? atual.nome : titulo()) ?? '').trim();
+    if (!nome) return;
+    const salvos = lerSalvos().filter((m) => m.nome !== nome);
+    const novo: ModeloSalvo = { id: 'm' + Date.now(), nome, ...JSON.parse(JSON.stringify(st.def)), escopo: ctx.escopo(), opcoes: { ...st.op } };
+    gravarSalvos([...salvos, novo]); st.modelo = novo.id; popularModelos();
+  });
+  $('relExcluirModelo').addEventListener('click', () => {
+    gravarSalvos(lerSalvos().filter((m) => m.id !== st.modelo)); st.modelo = ''; popularModelos();
+  });
+  $('relExportarModelos').addEventListener('click', () => {
+    const json = JSON.stringify({ tipo: 'cnes-gestor-modelos', versao: 1, exportadoEm: new Date().toISOString(), modelos: lerSalvos() }, null, 2);
+    baixarArquivo(`modelos_relatorios_${new Date().toISOString().slice(0, 10)}.json`, new TextEncoder().encode(json), 'application/json');
+  });
+  $('relImportarModelos').addEventListener('click', () => $<HTMLInputElement>('entradaModelos').click());
+  $<HTMLInputElement>('entradaModelos').addEventListener('change', async (e) => {
+    const i = e.target as HTMLInputElement; const a = i.files?.[0]; i.value = ''; if (!a) return;
+    try {
+      const j = JSON.parse(await a.text());
+      const validos = (Array.isArray(j?.modelos) ? j.modelos : []).filter((m: ModeloSalvo) => m && typeof m.nome === 'string' && Array.isArray(m.linhas) && Array.isArray(m.colunas) && MEDIDAS.some((x) => x.id === m.medida)
+        && [...m.linhas, ...m.colunas, ...Object.keys(m.filtros ?? {})].every((c) => c in ROTULO_CAMPO));
+      const nomes = new Set(validos.map((m: ModeloSalvo) => m.nome));
+      gravarSalvos([...lerSalvos().filter((m) => !nomes.has(m.nome)), ...validos.map((m: ModeloSalvo, k: number) => ({ ...m, filtros: m.filtros ?? {}, id: 'm' + Date.now() + k }))]);
+      popularModelos();
+      aviso(`${validos.length} modelo(s) importado(s) de ${a.name}.`);
+    } catch { aviso(`Não foi possível ler ${a.name}. Use um arquivo gerado por “Exportar modelos”.`); }
+  });
+
+  // ---------- montagem ----------
+  const usados = () => new Set<CampoId>([...st.def.linhas, ...st.def.colunas, ...(Object.keys(st.def.filtros) as CampoId[])]);
+  function desenharMontagem() {
+    const u = usados();
+    $('relPaleta').innerHTML = CAMPOS.map((c) => `<span class="campo ${u.has(c.id) ? 'usado' : ''}" draggable="true" data-campo="${c.id}"><small>${esc(c.grupo)}</small>${esc(c.rotulo)}</span>`).join('');
+    const chip = (c: CampoId, z: Zona, k: number, n: number) => {
+      const vals = z === 'filtros' ? st.def.filtros[c] ?? [] : [];
+      return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${c}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${c}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.join(', ')) : 'escolher valores'}</span>` : ''}`
+        + (z !== 'filtros' && k > 0 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="-1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para antes">◀</button>` : '')
+        + (z !== 'filtros' && k < n - 1 ? `<button type="button" data-mover="${c}" data-zona="${z}" data-dir="1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para depois">▶</button>` : '')
+        + `<button type="button" data-tirar="${c}" data-zona="${z}" aria-label="Tirar ${esc(ROTULO_CAMPO[c])}">✕</button></span>`;
+    };
+    $('zonaLinhas').innerHTML = st.def.linhas.map((c, k) => chip(c, 'linhas', k, st.def.linhas.length)).join('') || '<span class="sub">Nenhum campo: uma linha só</span>';
+    $('zonaColunas').innerHTML = st.def.colunas.map((c, k) => chip(c, 'colunas', k, st.def.colunas.length)).join('') || '<span class="sub">Nenhum campo: uma coluna só</span>';
+    $('zonaFiltros').innerHTML = (Object.keys(st.def.filtros) as CampoId[]).map((c, k, a) => chip(c, 'filtros', k, a.length)).join('') || '<span class="sub">Sem filtros</span>';
+    document.querySelectorAll<HTMLSelectElement>('[data-add]').forEach((s) => {
+      s.innerHTML = '<option value="">+ Adicionar</option>' + CAMPOS.filter((c) => !u.has(c.id)).map((c) => `<option value="${c.id}">${esc(c.rotulo)}</option>`).join('');
+    });
+    $<HTMLSelectElement>('relMedida').value = st.def.medida;
+    $<HTMLSelectElement>('relPercentual').value = st.op.percentual;
+    $<HTMLSelectElement>('relOrdem').value = st.op.ordem;
+    $<HTMLSelectElement>('relTop').value = String(st.op.top);
+    $<HTMLSelectElement>('relComps').value = st.op.comps;
+    $('relRegra').textContent = 'Como é contado: ' + MEDIDAS.find((m) => m.id === st.def.medida)!.regra;
+  }
+  $<HTMLSelectElement>('relMedida').innerHTML = MEDIDAS.map((m) => `<option value="${m.id}">${esc(m.rotulo)}</option>`).join('');
+
+  function tirar(c: CampoId) {
+    st.def.linhas = st.def.linhas.filter((x) => x !== c);
+    st.def.colunas = st.def.colunas.filter((x) => x !== c);
+    const f = { ...st.def.filtros }; delete f[c]; st.def.filtros = f;
+  }
+  function colocar(c: CampoId, z: Zona, pos?: number) {
+    const filtroAntes = st.def.filtros[c];
+    tirar(c);
+    if (z === 'filtros') st.def.filtros = { ...st.def.filtros, [c]: filtroAntes ?? [] };
+    else { const arr = st.def[z]; arr.splice(pos ?? arr.length, 0, c); }
+    alterou();
+    if (z === 'filtros' && !filtroAntes?.length) abrirFiltro(c);
+  }
+  function alterou() { st.modelo = ''; st.pagina = 0; popularModelos(); desenharMontagem(); pedir(); }
+
+  document.querySelectorAll<HTMLSelectElement>('[data-add]').forEach((s) => s.addEventListener('change', () => { if (s.value) colocar(s.value as CampoId, s.dataset.add as Zona); }));
+  $('relConteudo').addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const tb = t.closest<HTMLElement>('[data-tirar]');
+    if (tb) { tirar(tb.dataset.tirar as CampoId); alterou(); return; }
+    const mv = t.closest<HTMLElement>('[data-mover]');
+    if (mv) {
+      const z = mv.dataset.zona as 'linhas' | 'colunas', c = mv.dataset.mover as CampoId, arr = st.def[z], i = arr.indexOf(c), j = i + Number(mv.dataset.dir);
+      [arr[i], arr[j]] = [arr[j], arr[i]]; alterou(); return;
+    }
+    const ab = t.closest<HTMLElement>('[data-abrir]');
+    if (ab) abrirFiltro(ab.dataset.abrir as CampoId);
+  });
+  $('relConteudo').addEventListener('keydown', (e) => {
+    const ab = (e.target as HTMLElement).closest<HTMLElement>('[data-abrir]');
+    if (ab && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); abrirFiltro(ab.dataset.abrir as CampoId); }
+  });
+  // arrastar
+  document.addEventListener('dragstart', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-campo]');
+    if (el && $('relConteudo').contains(el)) e.dataTransfer?.setData('text/plain', el.dataset.campo!);
+  });
+  document.querySelectorAll<HTMLElement>('.zona').forEach((z) => {
+    z.addEventListener('dragover', (e) => { e.preventDefault(); z.classList.add('sobre'); });
+    z.addEventListener('dragleave', () => z.classList.remove('sobre'));
+    z.addEventListener('drop', (e) => {
+      e.preventDefault(); z.classList.remove('sobre');
+      const c = e.dataTransfer?.getData('text/plain') as CampoId;
+      if (c && c in ROTULO_CAMPO) colocar(c, z.dataset.zona as Zona);
+    });
+  });
+
+  $('relMedida').addEventListener('change', (e) => { st.def.medida = (e.target as HTMLSelectElement).value as MedidaId; alterou(); });
+  $('relPercentual').addEventListener('change', (e) => { st.op.percentual = (e.target as HTMLSelectElement).value as Opcoes['percentual']; desenharResultado(); });
+  $('relOrdem').addEventListener('change', (e) => { st.op.ordem = (e.target as HTMLSelectElement).value as Opcoes['ordem']; st.pagina = 0; desenharResultado(); });
+  $('relTop').addEventListener('change', (e) => { st.op.top = Number((e.target as HTMLSelectElement).value); st.pagina = 0; desenharResultado(); });
+  $('relComps').addEventListener('change', (e) => { st.op.comps = (e.target as HTMLSelectElement).value as Opcoes['comps']; pedir(); });
+  $('relLimpar').addEventListener('click', () => { st.def = { linhas: [], colunas: [], filtros: {}, medida: st.def.medida }; alterou(); });
+
+  // ---------- filtros por valor ----------
+  const dlgF = $<HTMLDialogElement>('dlgFiltro');
+  function abrirFiltro(c: CampoId) {
+    st.filtroAberto = c;
+    $('dlgFiltroTitulo').textContent = `Filtro: ${ROTULO_CAMPO[c]}`;
+    $('dlgFiltroLista').innerHTML = '<p class="sub">Carregando valores…</p>';
+    $<HTMLInputElement>('dlgFiltroBusca').value = '';
+    if (!dlgF.open) dlgF.showModal();
+    worker.postMessage({ tipo: 'valoresCampo', campo: c, ...pedidoBase() });
+  }
+  function desenharValores() {
+    const q = $<HTMLInputElement>('dlgFiltroBusca').value.trim().toLowerCase();
+    const vs = st.valores.filter(([v]) => !q || v.toLowerCase().includes(q));
+    $('dlgFiltroLista').innerHTML = vs.map(([v, n]) => `<label><input type="checkbox" value="${esc(v)}" ${st.marcados.has(v) ? 'checked' : ''}> <span>${esc(v)}</span><small>${fmt(n)}</small></label>`).join('') || '<p class="sub">Nenhum valor.</p>';
+  }
+  $('dlgFiltroBusca').addEventListener('input', desenharValores);
+  $('dlgFiltroLista').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.checked) st.marcados.add(i.value); else st.marcados.delete(i.value); });
+  $('dlgFiltroTodos').addEventListener('click', () => { const q = $<HTMLInputElement>('dlgFiltroBusca').value.trim().toLowerCase(); st.valores.forEach(([v]) => { if (!q || v.toLowerCase().includes(q)) st.marcados.add(v); }); desenharValores(); });
+  $('dlgFiltroNenhum').addEventListener('click', () => { st.marcados.clear(); desenharValores(); });
+  $('dlgFiltroFechar').addEventListener('click', () => dlgF.close());
+  $('dlgFiltroAplicar').addEventListener('click', () => {
+    const c = st.filtroAberto; if (!c) return;
+    const todos = st.marcados.size === st.valores.length;
+    st.def.filtros = { ...st.def.filtros, [c]: todos ? [] : [...st.marcados] };
+    dlgF.close(); alterou();
+  });
+
+  // ---------- cálculo ----------
+  const pedidoBase = () => ({ def: st.def, escopo: ctx.escopo(), comp: ctx.comp(), todas: st.op.comps === 'todas' });
+  let timer = 0;
+  function pedir() {
+    if (!ctx.pronto()) return;
+    clearTimeout(timer);
+    st.pedido++; // respostas de pedidos anteriores passam a ser ignoradas
+    $('relCalculando').classList.remove('oculto');
+    timer = window.setTimeout(() => {
+      worker.postMessage({ tipo: 'relatorio', id: st.pedido, ...pedidoBase() });
+    }, 60);
+  }
+  const titulo = () => {
+    const m = MEDIDAS.find((x) => x.id === st.def.medida)!.rotulo;
+    const dims = [...st.def.linhas, ...st.def.colunas].map((c) => ROTULO_CAMPO[c].toLowerCase());
+    return todosModelos().find((x) => x.id === st.modelo)?.nome ?? (dims.length ? `${m} por ${dims.join(' e ')}` : m);
+  };
+
+  function ordemLinhas(r: Resultado) {
+    let idx = r.linhas.map((_, i) => i);
+    if (st.op.ordem !== 'natural') idx.sort((a, b) => (st.op.ordem === 'maior' ? r.totLinha[b] - r.totLinha[a] : r.totLinha[a] - r.totLinha[b]));
+    if (st.op.top) idx = idx.slice(0, st.op.top);
+    return idx;
+  }
+  const comVariacao = (r: Resultado) => st.def.colunas.length === 1 && st.def.colunas[0] === 'comp' && r.colunas.length >= 2;
+  const fmtNum = (v: number) => (st.def.medida === 'cargaMedia' ? v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : fmt(v));
+  function mostrar(v: number | null, den: number) {
+    if (v == null) return '';
+    if (st.op.percentual === 'valor') return fmtNum(v);
+    return den ? (v / den * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%' : '—';
+  }
+
+  function desenharResultado(semPaginas = false) {
+    const r = st.res; if (!r) return;
+    const med = MEDIDAS.find((m) => m.id === st.def.medida)!;
+    $('relTitulo').textContent = titulo();
+    $('relContexto').textContent = `${med.rotulo}${st.op.percentual !== 'valor' ? ` (% ${st.op.percentual === 'linha' ? 'da linha' : st.op.percentual === 'coluna' ? 'da coluna' : 'do total'})` : ''} · ${st.contexto}`;
+    ($('relXlsx') as HTMLButtonElement).disabled = false; ($('relPdf') as HTMLButtonElement).disabled = false;
+    const avisos: string[] = [];
+    if (r.sobreposicaoLinhas || r.sobreposicaoColunas) avisos.push(`<b>Os totais foram recontados.</b> Há ${med.rotulo.toLowerCase()} que aparecem em mais de uma ${r.sobreposicaoColunas ? 'coluna' : 'linha'}${r.sobreposicaoColunas && r.sobreposicaoLinhas ? ' e linha' : ''}; por isso a soma das células é maior que o total. O total mostra cada um uma vez.`);
+    if (st.op.top && r.linhas.length > st.op.top) avisos.push(`Mostrando as ${st.op.top} primeiras de ${fmt(r.linhas.length)} linhas. A linha Total considera todas.`);
+    if (r.competencias.length > 1 && !st.def.linhas.includes('comp') && !st.def.colunas.includes('comp')) avisos.push(`<b>Atenção:</b> este resultado junta ${r.competencias.length} competências. Um profissional presente nas duas conta duas vezes. Para comparar, coloque Competência nas colunas.`);
+    if ((st.def.colunas.includes('comp') || st.def.linhas.includes('comp')) && st.def.medida !== 'carga' && st.def.medida !== 'registros') avisos.push('Sem total entre competências: somar meses contaria a mesma pessoa, equipe ou unidade mais de uma vez.');
+    if (st.def.colunas.includes('comp') && r.colunas.length < 2) avisos.push('Para comparar competências, importe duas ou mais bases (uma por competência) na tela Importar.');
+    if (r.cortado) avisos.push(`Resultado muito grande (${fmt(r.cortado.linhas)} linhas × ${fmt(r.cortado.colunas)} colunas). Foram mostradas as primeiras; use filtros.`);
+    $('relAvisos').innerHTML = avisos.map((a) => `<div class="alerta">${a}</div>`).join('');
+
+    const idx = ordemLinhas(r);
+    const paginas = semPaginas ? 1 : Math.max(1, Math.ceil(idx.length / POR_PAGINA));
+    st.pagina = Math.min(st.pagina, paginas - 1);
+    const pag = semPaginas ? idx : idx.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
+    const K = st.def.colunas.length, temCols = K > 0, variacao = comVariacao(r);
+    // Somar competências contaria a mesma pessoa duas vezes: sem total entre competências.
+    const semTotLinha = temCols && st.def.colunas.includes('comp') && st.def.medida !== 'carga' && st.def.medida !== 'registros';
+    const semTotCol = st.def.linhas.includes('comp') && st.def.medida !== 'carga' && st.def.medida !== 'registros';
+    const nL = Math.max(1, st.def.linhas.length);
+    // cabeçalho com vários níveis
+    let thead = '';
+    const nivel = Math.max(1, K);
+    for (let k = 0; k < nivel; k++) {
+      let tr = '<tr>';
+      if (k === 0) tr += (st.def.linhas.length ? st.def.linhas.map((c) => `<th rowspan="${nivel}">${esc(ROTULO_CAMPO[c])}</th>`).join('') : `<th rowspan="${nivel}"></th>`);
+      if (temCols) {
+        let j = 0;
+        while (j < r.colunas.length) {
+          let span = 1;
+          const pref = r.colunas[j].slice(0, k + 1).join('\u001f');
+          while (j + span < r.colunas.length && r.colunas[j + span].slice(0, k + 1).join('\u001f') === pref) span++;
+          tr += `<th colspan="${span}" class="${k < K - 1 ? 'grupo' : ''}" style="text-align:${k < K - 1 ? 'center' : 'right'}">${esc(r.colunas[j][k])}</th>`;
+          j += span;
+        }
+      }
+      if (k === 0) tr += (semTotLinha ? '' : `<th rowspan="${nivel}" class="tot" style="text-align:right">${temCols ? 'Total' : esc(med.rotulo)}</th>`) + (variacao ? `<th rowspan="${nivel}" style="text-align:right">Variação</th><th rowspan="${nivel}" style="text-align:right">Variação %</th>` : '');
+      thead += tr + '</tr>';
+    }
+    const den = (i: number, j: number) => (st.op.percentual === 'linha' ? r.totLinha[i] : st.op.percentual === 'coluna' ? (j < 0 ? r.total : r.totColuna[j]) : r.total);
+    let anterior: string[] = [];
+    const corpo = pag.map((i) => {
+      const lv = r.linhas[i];
+      const rot = st.def.linhas.length ? lv.map((v, k) => {
+        const rep = st.op.ordem === 'natural' && k < lv.length - 1 && anterior.slice(0, k + 1).join('\u001f') === lv.slice(0, k + 1).join('\u001f');
+        return `<td class="rot ${rep ? 'rep' : ''}">${esc(v)}</td>`;
+      }).join('') : '<td class="rot"><b>Todos</b></td>';
+      anterior = lv;
+      const cels = temCols ? r.valores[i].map((v, j) => `<td class="cel">${v == null ? '' : `<button type="button" data-i="${i}" data-j="${j}">${mostrar(v, den(i, j))}</button>`}</td>`).join('') : '';
+      const tot = semTotLinha ? '' : `<td class="cel tot"><button type="button" data-i="${i}" data-j="-1">${mostrar(r.totLinha[i], den(i, -1))}</button></td>`;
+      let va = '';
+      if (variacao) {
+        const a = r.valores[i][r.colunas.length - 2] ?? 0, b = r.valores[i][r.colunas.length - 1] ?? 0, d = b - a;
+        va = `<td class="var ${d > 0 ? 'pos' : d < 0 ? 'neg' : ''}">${d > 0 ? '+' : ''}${fmtNum(d)}</td><td class="var ${d > 0 ? 'pos' : d < 0 ? 'neg' : ''}">${a ? `${d > 0 ? '+' : ''}${(d / a * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : '—'}</td>`;
+      }
+      return `<tr>${rot}${cels}${tot}${va}</tr>`;
+    }).join('');
+    const ultimaPagina = st.pagina === paginas - 1;
+    const linhaTotal = st.def.linhas.length && ultimaPagina && !semTotCol ? `<tr class="linha-total"><td colspan="${nL}">Total</td>${temCols ? r.totColuna.map((v, j) => `<td class="cel tot"><button type="button" data-i="-1" data-j="${j}">${mostrar(v, st.op.percentual === 'linha' ? r.total : st.op.percentual === 'coluna' ? v : r.total)}</button></td>`).join('') : ''}${semTotLinha ? '' : `<td class="cel tot"><button type="button" data-i="-1" data-j="-1">${mostrar(r.total, r.total)}</button></td>`}${variacao ? (() => { const a = r.totColuna.at(-2) ?? 0, b = r.totColuna.at(-1) ?? 0, d = b - a; return `<td class="var">${d > 0 ? '+' : ''}${fmtNum(d)}</td><td class="var">${a ? `${d > 0 ? '+' : ''}${(d / a * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : '—'}</td>`; })() : ''}</tr>` : '';
+    $('relTabela').innerHTML = `<thead>${thead}</thead><tbody>${corpo}${linhaTotal}</tbody>`;
+    $('relContagem').textContent = idx.length > POR_PAGINA ? `Linhas ${fmt(st.pagina * POR_PAGINA + 1)}–${fmt(st.pagina * POR_PAGINA + pag.length)} de ${fmt(idx.length)} · clique num número para ver de onde ele vem` : `${fmt(idx.length)} linha(s) · clique num número para ver de onde ele vem`;
+    ($('relAnterior') as HTMLButtonElement).disabled = st.pagina === 0;
+    ($('relProxima') as HTMLButtonElement).disabled = st.pagina >= paginas - 1;
+    const q = r.qualidade;
+    const pl = (n: number, um: string, varios: string) => `${fmt(n)} ${n === 1 ? um : varios}`;
+    const itens = [q.vinculosAC && pl(q.vinculosAC, 'registro com vínculo à classificar', 'registros com vínculo à classificar'), q.equipesAC && pl(q.equipesAC, 'equipe à classificar', 'equipes à classificar'), q.unidadesForaTabela && pl(q.unidadesForaTabela, 'unidade fora da Regional_TAB', 'unidades fora da Regional_TAB'), q.unidadesTipoAC && pl(q.unidadesTipoAC, 'unidade com tipo à classificar', 'unidades com tipo à classificar'), q.categoriaOutro && pl(q.categoriaOutro, 'registro na categoria “Outros”', 'registros na categoria “Outros”')].filter(Boolean);
+    $('relQualidade').textContent = `Qualidade dos dados neste resultado (${fmt(r.linhasConsideradas)} registros): ` + (itens.length ? itens.join(' · ') + '.' : 'nenhuma pendência.');
+  }
+  $('relAnterior').addEventListener('click', () => { st.pagina--; desenharResultado(); });
+  $('relProxima').addEventListener('click', () => { st.pagina++; desenharResultado(); });
+
+  // ---------- detalhe ----------
+  const dlgD = $<HTMLDialogElement>('dlgDetalhe');
+  $('relTabela').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-i]'); if (!b || !st.res) return;
+    const i = Number(b.dataset.i), j = Number(b.dataset.j);
+    const linha = i < 0 ? null : st.res.linhas[i], coluna = j < 0 ? null : st.res.colunas[j];
+    const partes = [...(linha && st.def.linhas.length ? st.def.linhas.map((c, k) => `${ROTULO_CAMPO[c]}: ${linha[k]}`) : []), ...(coluna && st.def.colunas.length ? st.def.colunas.map((c, k) => `${ROTULO_CAMPO[c]}: ${coluna[k]}`) : [])];
+    const tit = partes.length ? partes.join(' · ') : 'Total geral';
+    st.detalhePedido = { linha, coluna, titulo: tit };
+    $('dlgDetTitulo').textContent = tit;
+    $('dlgDetSub').textContent = 'Carregando…'; $('dlgDetTabela').innerHTML = ''; $('dlgDetNota').textContent = '';
+    dlgD.showModal();
+    worker.postMessage({ tipo: 'detalhe', ...pedidoBase(), linha, coluna });
+  });
+  $('dlgDetFechar').addEventListener('click', () => dlgD.close());
+  $('dlgDetExportar').addEventListener('click', () => {
+    if (!st.detalhePedido) return;
+    worker.postMessage({ tipo: 'exportarDetalhe', ...pedidoBase(), linha: st.detalhePedido.linha, coluna: st.detalhePedido.coluna, titulo: `${titulo()} — ${st.detalhePedido.titulo}`, comNomes: $<HTMLInputElement>('relComNomes').checked });
+  });
+
+  // ---------- exportação ----------
+  $('relXlsx').addEventListener('click', () => {
+    if (!st.res) return;
+    worker.postMessage({ tipo: 'exportarRelatorio', ...pedidoBase(), titulo: titulo(), percentual: st.op.percentual, carimbo: ctx.carimbo(), variacao: comVariacao(st.res) });
+  });
+  $('relPdf').addEventListener('click', () => {
+    const r = st.res; if (!r) return;
+    const logo = (() => { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } })();
+    // O PDF leva todas as linhas: desenha sem paginação, copia e volta à página atual.
+    const pg = st.pagina; st.pagina = 0; desenharResultado(true);
+    const tabela = $('relTabela').cloneNode(true) as HTMLElement;
+    st.pagina = pg; desenharResultado();
+    tabela.querySelectorAll('button').forEach((b) => b.replaceWith(document.createTextNode(b.textContent ?? '')));
+    const med = MEDIDAS.find((m) => m.id === st.def.medida)!;
+    const car = ctx.carimbo();
+    const w = window.open('', '_blank');
+    if (!w) { aviso('O navegador bloqueou a janela do PDF. Permita janelas pop-up para este arquivo.'); return; }
+    w.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo())}</title><style>
+      @page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#173143;font-size:10px}
+      header{display:flex;gap:14px;align-items:center;border-bottom:2px solid #13334c;padding-bottom:8px;margin-bottom:10px}
+      header img{max-height:46px;max-width:160px}.logo-vazio{width:120px;height:40px;border:1px dashed #9db3bd;color:#6b8291;font-size:9px;display:flex;align-items:center;justify-content:center}
+      h1{font-size:15px;margin:0}h2{font-size:11px;margin:2px 0 0;font-weight:normal;color:#4f6575}
+      table{border-collapse:collapse;width:100%}th,td{border:1px solid #d3dfdb;padding:3px 5px}th{background:#13334c;color:#fff}
+      td.cel,td.var,th.tot{text-align:right}.tot{font-weight:bold;background:#f3f7f6}th.tot{color:#13334c}tr.linha-total td{font-weight:bold;background:#f3f7f6}
+      td.rot.rep{color:transparent}.nota{margin-top:8px;color:#4f6575}footer{margin-top:10px;color:#4f6575;font-size:9px;border-top:1px solid #d3dfdb;padding-top:6px}
+      thead{display:table-header-group}tr{page-break-inside:avoid}</style></head><body>
+      <header>${logo ? `<img src="${logo}" alt="Logotipo">` : '<div class="logo-vazio">LOGOTIPO</div>'}<div><h1>${esc(titulo())}</h1><h2>Fundação Municipal de Saúde de Niterói · GTIR</h2></div></header>
+      <p><b>${esc(med.rotulo)}</b>${st.op.percentual !== 'valor' ? ' (%)' : ''} · ${esc(st.contexto)}</p>
+      ${tabela.outerHTML}
+      <p class="nota"><b>Como é contado:</b> ${esc(med.regra)} ${r.sobreposicaoLinhas || r.sobreposicaoColunas ? 'Os totais são recontados; a soma das células pode ser maior que o total.' : ''}</p>
+      <p class="nota">${esc($('relQualidade').textContent)}</p>
+      <footer>Fonte: CNES (Elasticnes) · ${esc(SETOR)} · ${Object.entries(car).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ')}</footer>
+      <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>`);
+    w.document.close();
+  });
+
+  // logotipo
+  function desenharLogo() {
+    let tem = false; try { tem = !!localStorage.getItem(CHAVE_LOGO); } catch { /* sem armazenamento */ }
+    $('relLogoStatus').textContent = tem ? 'carregado' : 'nenhum (o PDF mostra um espaço reservado)';
+    $('relLogoRemover').classList.toggle('oculto', !tem);
+  }
+  $('relLogo').addEventListener('click', () => $<HTMLInputElement>('entradaLogo').click());
+  $<HTMLInputElement>('entradaLogo').addEventListener('change', (e) => {
+    const i = e.target as HTMLInputElement; const a = i.files?.[0]; i.value = ''; if (!a) return;
+    if (a.size > 400 * 1024) { aviso('A imagem do logotipo deve ter no máximo 400 KB.'); return; }
+    const fr = new FileReader();
+    fr.onload = () => { try { localStorage.setItem(CHAVE_LOGO, String(fr.result)); } catch { aviso('O navegador não deixou guardar o logotipo.'); } desenharLogo(); };
+    fr.readAsDataURL(a);
+  });
+  $('relLogoRemover').addEventListener('click', () => { try { localStorage.removeItem(CHAVE_LOGO); } catch { /* */ } desenharLogo(); });
+
+  function aviso(t: string) { $('relAvisos').insertAdjacentHTML('afterbegin', `<div class="alerta">${esc(t)}</div>`); }
+  function baixarArquivo(nome: string, bytes: Uint8Array, tipo: string) {
+    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: tipo }));
+    const a = document.createElement('a'); a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  popularModelos(); desenharMontagem(); desenharLogo();
+
+  return {
+    pedir,
+    mostrarConteudo() { $('relVazio').classList.add('oculto'); $('relConteudo').classList.remove('oculto'); },
+    onMensagem(m: { tipo: string; [k: string]: unknown }): boolean {
+      if (m.tipo === 'relatorio') {
+        if (m.id !== st.pedido) return true;
+        st.res = m.resultado as Resultado; st.contexto = m.contexto as string;
+        $('relCalculando').classList.add('oculto');
+        desenharResultado();
+        return true;
+      }
+      if (m.tipo === 'valoresCampo') {
+        const c = m.campo as CampoId; if (c !== st.filtroAberto) return true;
+        st.valores = m.valores as [string, number][];
+        const atual = st.def.filtros[c] ?? [];
+        st.marcados = new Set(atual.length ? atual : st.valores.map(([v]) => v));
+        desenharValores();
+        return true;
+      }
+      if (m.tipo === 'detalhe') {
+        const d = m.detalhe as { colunas: string[]; linhas: (string | number)[][]; explicacao: string; totalLinhas: number };
+        $('dlgDetSub').textContent = d.explicacao + ' ' + st.contexto;
+        $('dlgDetTabela').innerHTML = `<thead><tr>${d.colunas.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${d.linhas.map((l) => `<tr>${l.map((v) => `<td${typeof v === 'number' ? ' class="num"' : ''}>${esc(typeof v === 'number' ? fmt(v) : v)}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        $('dlgDetNota').textContent = d.totalLinhas > d.linhas.length ? `Mostrando ${fmt(d.linhas.length)} de ${fmt(d.totalLinhas)}. A exportação traz todos.` : '';
+        return true;
+      }
+      return false;
+    },
+  };
+}

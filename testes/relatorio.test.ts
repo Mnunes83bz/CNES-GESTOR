@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIG_PADRAO as cfg } from '../src/config/padrao';
+import { naRede, processar } from '../src/core/processar';
+import { cruzar, detalhar, faixaCh, MODELOS_PRONTOS, type Definicao } from '../src/core/relatorio';
+
+const cab = ['dt_comp', 'cnes', 'nome_fantaia', 'municipio', 'natureza_juridica', 'profissional_nome', 'profissional_cns', 'profissional_cbo', 'carga_horaria_ambulatorial_sus', 'profissional_vinculo', 'equipe_ine', 'TIPO EQUIPE', 'equipe_nome'];
+const L = (cnes: string, cns: string, cbo: string, ch: number, ine: string, eq: string, comp = '2026/10') =>
+  [comp, cnes, 'U' + cnes, 'NITEROI', 'PÚBLICO', 'P' + cns, cns, cbo, ch, '010101 ESTATUTARIO', ine, ine ? '70 - ESF - EQUIPE DE SAUDE DA FAMILIA' : 'SEM EQUIPE VINCULADA', eq];
+const r = processar(cab, [
+  L('1', '10', '225142 - MEDICO', 40, '1', 'A'),
+  L('1', '10', '225142 - MEDICO', 40, '2', 'B'),     // mesmo vínculo em duas equipes
+  L('2', '10', '225142 - MEDICO', 20, '', ''),       // mesmo médico, outra unidade
+  L('1', '11', '223505 - ENFERMEIRO', 40, '1', 'A'),
+  L('1', '10', '225142 - MEDICO', 40, '1', 'A', '2026/09'),
+], cfg);
+const rede = (l: (typeof r.linhas)[number]) => naRede(l, cfg);
+const def = (d: Partial<Definicao>): Definicao => ({ linhas: [], colunas: [], filtros: {}, medida: 'profissionais', ...d });
+const so10 = r.linhas.filter((l) => l.comp === '2026-10');
+
+describe('medidas e totais', () => {
+  it('profissionais: total recontado, não somado', () => {
+    const x = cruzar(so10, def({ linhas: ['cnes'] }), rede);
+    expect(x.totLinha).toEqual([2, 1]); // unidade 1: médico + enfermeiro; unidade 2: médico
+    expect(x.total).toBe(2);             // 2 pessoas, não 3
+    expect(x.sobreposicaoLinhas).toBe(true);
+  });
+  it('carga: mesmo vínculo em duas equipes conta uma vez', () => {
+    expect(cruzar(so10, def({ medida: 'carga' }), rede).total).toBe(100); // 40 + 20 + 40
+    expect(cruzar(so10, def({ medida: 'registros' }), rede).total).toBe(4);
+    expect(cruzar(so10, def({ medida: 'vinculos' }), rede).total).toBe(3);
+  });
+  it('carga média', () => expect(cruzar(so10, def({ medida: 'cargaMedia' }), rede).total).toBe(50));
+  it('equipes pelo INE e unidades pelo CNES', () => {
+    expect(cruzar(so10, def({ medida: 'equipes' }), rede).total).toBe(2);
+    expect(cruzar(so10, def({ medida: 'unidades' }), rede).total).toBe(2);
+  });
+  it('competência como coluna conta cada competência', () => {
+    const x = cruzar(r.linhas, def({ colunas: ['comp'], medida: 'profissionais' }), rede);
+    expect(x.colunas).toEqual([['09/2026'], ['10/2026']]); expect(x.totColuna).toEqual([1, 2]);
+  });
+  it('filtros', () => expect(cruzar(so10, def({ filtros: { categoria: ['Enfermeiro'] } }), rede).total).toBe(1));
+  it('faixas de carga', () => expect([20, 21, 30, 39, 40, 44].map(faixaCh)).toEqual(['Até 20h', '21 a 30h', '21 a 30h', '31 a 39h', '40h ou mais', '40h ou mais']));
+});
+
+describe('detalhe bate com a célula', () => {
+  for (const medida of ['profissionais', 'vinculos', 'equipes', 'unidades', 'carga', 'registros'] as const) {
+    it(medida, () => {
+      const d = def({ linhas: ['cnes'], colunas: ['categoria'], medida });
+      const x = cruzar(so10, d, rede);
+      x.linhas.forEach((lv, i) => x.colunas.forEach((cv, j) => {
+        const det = detalhar(so10, d, rede, lv, cv);
+        const n = medida === 'carga' ? det.linhas.reduce((s, l) => s + Number(l[l.length - 1]), 0) : det.linhas.length;
+        expect(n).toBe(x.valores[i][j] ?? 0);
+      }));
+      const tot = detalhar(so10, d, rede, null, null);
+      expect(medida === 'carga' ? tot.linhas.reduce((s, l) => s + Number(l[l.length - 1]), 0) : tot.linhas.length).toBe(x.total);
+    });
+  }
+});
+
+describe('modelos prontos', () => {
+  it('todos rodam', () => { for (const m of MODELOS_PRONTOS) expect(() => cruzar(so10, m, rede)).not.toThrow(); });
+  it('ids únicos', () => expect(new Set(MODELOS_PRONTOS.map((m) => m.id)).size).toBe(MODELOS_PRONTOS.length));
+});

@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
-    "target": "es2020",
+    "target": "es2022",
     "module": "esnext",
     "moduleResolution": "bundler",
-    "lib": ["es2020", "dom", "webworker"],
+    "lib": ["es2022", "dom", "webworker"],
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,

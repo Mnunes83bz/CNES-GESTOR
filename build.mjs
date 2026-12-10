@@ -2,7 +2,7 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
-const comum = { bundle: true, minify: true, write: false, format: 'iife', target: 'es2020', charset: 'utf8' };
+const comum = { bundle: true, minify: true, write: false, format: 'iife', target: 'es2022', charset: 'utf8' };
 const worker = await build({ ...comum, entryPoints: ['src/app/worker.ts'] });
 const app = await build({
   ...comum,

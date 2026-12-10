@@ -3,6 +3,7 @@
 import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
+import { aquecer, CAMPOS, cruzar, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { competenciaExibicao, norm } from '../core/normalizar';
 import { gerarXlsx } from '../exportar/xlsx';
@@ -10,6 +11,7 @@ import { naRede, processar, type Linha } from '../core/processar';
 
 let cfg: Config = CONFIG_PADRAO;
 let cabBase: string[] = [];
+let nomesArquivos: string[] = [];
 let todasBase: string[][] = [];
 let linhas: Linha[] = [];
 
@@ -80,7 +82,7 @@ async function carregar(arquivos: File[]) {
 
   passo('classificação', 0, 1);
   const t1 = performance.now();
-  cabBase = cab; todasBase = todas;
+  cabBase = cab; todasBase = todas; nomesArquivos = arquivos.map((a) => a.name);
   const r = processar(cab, todas, cfg);
   linhas = r.linhas;
   const tClass = performance.now() - t1;
@@ -102,6 +104,8 @@ async function carregar(arquivos: File[]) {
     config: { versao: cfg.versao, data: cfg.data, unidades: cfg.regional.length, regrasVinculo: Object.keys(cfg.vinculos).length },
     tempos: { leitura: Math.round(tLeitura), classificacao: Math.round(tClass), total: Math.round(performance.now() - t0) },
   });
+  aquecer(linhas); // depois de avisar a tela: o usuário já vê o resultado enquanto isso roda
+
 }
 
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
@@ -177,7 +181,61 @@ function reprocessar() {
   if (!todasBase.length) return;
   const t = performance.now();
   linhas = processar(cabBase, todasBase, cfg).linhas;
+  aquecer(linhas);
   post({ tipo: 'reprocessado', ms: Math.round(performance.now() - t) });
+}
+
+// ---------- relatórios ----------
+interface PedidoRel { def: Definicao; escopo: Escopo; comp: string; todas: boolean }
+const usaTodasComps = (p: PedidoRel) => p.todas || p.def.linhas.includes('comp') || p.def.colunas.includes('comp') || !!p.def.filtros.comp?.length;
+const baseRel = (p: PedidoRel) => linhasDoEscopo(linhas, p.escopo, usaTodasComps(p) ? '' : p.comp, cfg);
+const redeDe = (l: Linha) => naRede(l, cfg);
+
+function descreverFiltros(def: Definicao) {
+  return Object.entries(def.filtros).filter(([, v]) => v?.length).map(([c, v]) => `${ROTULO_CAMPO[c as CampoId]}: ${(v as string[]).join(', ')}`).join(' · ');
+}
+function contexto(p: PedidoRel) {
+  const comps = usaTodasComps(p) ? 'todas as competências importadas' : `competência ${competenciaExibicao(p.comp)}`;
+  return [NOMES_ESCOPO[p.escopo], comps, descreverFiltros(p.def) && 'filtros: ' + descreverFiltros(p.def)].filter(Boolean).join(' · ');
+}
+
+function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; carimbo: Record<string, string>; variacao: boolean }) {
+  const x = cruzar(baseRel(p), p.def, redeDe);
+  const med = MEDIDAS.find((m) => m.id === p.def.medida)!;
+  const pct = (v: number | null, i: number, j: number) => {
+    if (v == null) return '';
+    const den = p.percentual === 'linha' ? x.totLinha[i] : p.percentual === 'coluna' ? x.totColuna[j] : p.percentual === 'total' ? x.total : 0;
+    return p.percentual === 'valor' ? v : den ? Math.round((v / den) * 1000) / 10 : 0;
+  };
+  const rotCol = x.colunas.map((c) => c.join(' · ') || med.rotulo);
+  const varCols = p.variacao && x.colunas.length >= 2 ? [`Variação (${x.colunas.at(-1)!.join('')} − ${x.colunas.at(-2)!.join('')})`, 'Variação (%)'] : [];
+  const unidade = p.percentual === 'valor' ? '' : ` (% ${p.percentual === 'linha' ? 'da linha' : p.percentual === 'coluna' ? 'da coluna' : 'do total'})`;
+  const semLinhas = !p.def.linhas.length;
+  const aditiva = p.def.medida === 'carga' || p.def.medida === 'registros';
+  const semTotLinha = !aditiva && p.def.colunas.includes('comp'), semTotCol = !aditiva && p.def.linhas.includes('comp');
+  const cab = [...(semLinhas ? [''] : p.def.linhas.map((c) => ROTULO_CAMPO[c])), ...(p.def.colunas.length ? rotCol : []), ...(semTotLinha ? [] : ['Total']), ...varCols];
+  const corpo = semLinhas ? [] : x.linhas.map((lv, i) => {
+    const vs = p.def.colunas.length ? x.valores[i].map((v, j) => pct(v, i, j)) : [];
+    const tot = p.percentual === 'coluna' || p.percentual === 'total' ? (x.total ? Math.round((x.totLinha[i] / x.total) * 1000) / 10 : 0) : p.percentual === 'linha' ? 100 : x.totLinha[i];
+    const va = varCols.length ? (() => { const a = x.valores[i].at(-2) ?? 0, b = x.valores[i].at(-1) ?? 0; return [b - a, a ? Math.round(((b - a) / a) * 1000) / 10 : '']; })() : [];
+    return [...lv, ...vs, ...(semTotLinha ? [] : [tot]), ...va];
+  });
+  const totais = [...(semLinhas ? ['Total'] : p.def.linhas.map((_, k) => (k === 0 ? 'Total' : ''))), ...(p.def.colunas.length ? x.totColuna.map((v, j) => (p.percentual === 'valor' ? v : p.percentual === 'linha' || p.percentual === 'total' ? (x.total ? Math.round((v / x.total) * 1000) / 10 : 0) : 100)) : []), ...(semTotLinha ? [] : [p.percentual === 'valor' ? x.total : 100])];
+  const q = x.qualidade;
+  const sobre: (string | number)[][] = [
+    ['Relatório', p.titulo], ['Medida', med.rotulo + unidade], ['Como é contado', med.regra], ['Recorte', contexto(p)],
+    ['Linhas', p.def.linhas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'], ['Colunas', p.def.colunas.map((c) => ROTULO_CAMPO[c]).join(' › ') || '—'],
+    ['Registros considerados', x.linhasConsideradas], ['Total geral', x.total],
+    ['Totais', x.sobreposicaoLinhas || x.sobreposicaoColunas ? 'Recontados. Há entidades em mais de uma linha ou coluna; por isso a soma das células pode ser maior que o total.' : 'Recontados com a mesma regra da medida.'],
+    ['Qualidade: vínculos à classificar', q.vinculosAC], ['Qualidade: categoria "Outros"', q.categoriaOutro], ['Qualidade: equipes à classificar', q.equipesAC],
+    ['Qualidade: unidades fora da Regional_TAB', q.unidadesForaTabela], ['Qualidade: unidades com tipo à classificar', q.unidadesTipoAC],
+    ['Arquivos de origem', nomesArquivos.join(', ')], ...Object.entries(p.carimbo),
+  ];
+  const bytes = gerarXlsx([
+    { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
+    { nome: 'Sobre este relatório', titulo: 'Como este relatório foi gerado', contexto: 'Informações para conferir e refazer o resultado', cabecalho: ['Item', 'Valor'], linhas: sobre },
+  ]);
+  return { bytes, nome: `relatorio_${norm(p.titulo).replace(/[^a-z0-9]+/g, '-').slice(0, 50)}_${usaTodasComps(p) ? 'todas' : p.comp}.xlsx` };
 }
 
 self.onmessage = async (e: MessageEvent) => {
@@ -210,6 +268,26 @@ self.onmessage = async (e: MessageEvent) => {
       post({ tipo: 'unidade', cnes: m.cnes, equipes: listaEquipes(ls).map((e) => ({ equipe: e.equipe, ine: e.ine, sigla: e.sigla, situacao: e.situacao, membros: e.membros, ch: e.ch })), categorias: Object.entries(porCat).sort((a, b) => b[1] - a[1]) });
     } else if (m.tipo === 'exportarUnidades') {
       const { bytes, nome } = exportarUnidades(m.escopo as Escopo, m.comp, m.filtro);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'relatorio') {
+      const t = performance.now();
+      const x = cruzar(baseRel(m), m.def, redeDe);
+      post({ tipo: 'relatorio', id: m.id, resultado: x, ms: Math.round(performance.now() - t), contexto: contexto(m), todas: usaTodasComps(m) });
+    } else if (m.tipo === 'valoresCampo') {
+      const semEste = { ...m.def, filtros: { ...m.def.filtros, [m.campo]: [] } };
+      const cont = new Map<string, number>();
+      for (const l of filtrar(baseRel({ ...m, def: semEste }), semEste, redeDe)) { const v = valorCampo(l, m.campo, redeDe(l)); cont.set(v, (cont.get(v) ?? 0) + 1); }
+      post({ tipo: 'valoresCampo', campo: m.campo, valores: [...cont.entries()] });
+    } else if (m.tipo === 'detalhe') {
+      const d = detalhar(baseRel(m), m.def, redeDe, m.linha, m.coluna);
+      post({ tipo: 'detalhe', detalhe: { ...d, linhas: d.linhas.slice(0, 500), totalLinhas: d.linhas.length } });
+    } else if (m.tipo === 'exportarDetalhe') {
+      const d = detalhar(baseRel(m), m.def, redeDe, m.linha, m.coluna);
+      const tira = !m.comNomes && d.temNomes ? new Set([d.colunas.indexOf('Profissional'), d.colunas.indexOf('CNS')]) : new Set<number>();
+      const bytes = gerarXlsx([{ nome: 'Detalhe', titulo: m.titulo, contexto: `${d.explicacao} ${contexto(m)}${tira.size ? ' · sem nomes e CNS' : ''}`, cabecalho: d.colunas.filter((_, i) => !tira.has(i)), linhas: d.linhas.map((r) => r.filter((_, i) => !tira.has(i))) }]);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome: `detalhe_${new Date().toISOString().slice(0, 10)}.xlsx`, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'exportarRelatorio') {
+      const { bytes, nome } = exportarRelatorio(m);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'profissionais') {
       post({ tipo: 'profissionais', id: m.id, profissionais: profissionaisDo(m.escopo as Escopo, m.comp) });

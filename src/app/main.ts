@@ -3,6 +3,7 @@ import type { EquipeLinha, FiltroEquipes, FiltroProfissionais, FiltroUnidades, P
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades } from '../core/agregar';
 import { AC, CONFIG_PADRAO } from '../config/padrao';
 import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
+import { iniciarRelatorios } from './relatorios';
 import { competenciaExibicao } from '../core/normalizar';
 
 declare const CODIGO_WORKER: string;
@@ -21,7 +22,7 @@ interface Pronto {
   tempos: { leitura: number; classificacao: number; total: number };
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -58,6 +59,7 @@ function abrir(p: Pagina) {
   $('pagEquipes').classList.toggle('oculto', p !== 'equipes');
   $('pagProfissionais').classList.toggle('oculto', p !== 'profissionais');
   $('pagUnidades').classList.toggle('oculto', p !== 'unidades');
+  $('pagRelatorios').classList.toggle('oculto', p !== 'relatorios');
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
   window.scrollTo({ top: 0 });
 }
@@ -137,6 +139,7 @@ function pedirPainel() {
 }
 
 function desenharPainel(p: Painel, ms: number) {
+  if (!estado.pronto) return; // resposta atrasada de uma base que já foi substituída
   $('dashCarregando').classList.add('oculto');
   $('dashVazio').classList.add('oculto');
   $('dashConteudo').classList.remove('oculto');
@@ -408,7 +411,7 @@ function pedirUnidades() {
   estado.pedidoUn++;
   worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
 }
-function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); }
+function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
 
 function desenharUnidades() {
   const us = estado.unids; if (!us) return;
@@ -495,9 +498,26 @@ function desenharUnidade(m: { equipes: { equipe: string; ine: string; sigla: str
   $('dlgUnidCats').innerHTML = m.categorias.map(([c, n]) => `<li><span>${esc(c)}</span><b>${fmt(n)}</b></li>`).join('');
 }
 
+// ---------- relatórios ----------
+const relatorios = iniciarRelatorios({
+  worker, esc, fmt,
+  pronto: () => !!estado.pronto,
+  escopo: () => estado.escopo,
+  comp: () => estado.comp,
+  setEscopo: (e) => { $<HTMLSelectElement>('selEscopo').value = e; estado.escopo = e; pedirTudo(); },
+  carimbo: () => ({
+    'Configuração': `v${estado.pronto?.config.versao ?? CONFIG_PADRAO.versao} (regras de ${CONFIG_PADRAO.data})`,
+    'Regional_TAB': `${estado.regional.length} unidades · ${estado.regionalInfo}`,
+    'Gerado em': new Date().toLocaleString('pt-BR'),
+    'Ferramenta': 'CNES Gestor 2.0',
+  }),
+  temVariasComps: () => (estado.pronto?.competencias.length ?? 0) > 1,
+});
+
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
+  if (relatorios.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
   else if (m.tipo === 'pronto') { estado.pronto = m as Pronto; desenharImportado(m as Pronto); }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);

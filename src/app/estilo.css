@@ -91,3 +91,33 @@ dialog::backdrop{background:rgba(19,51,76,.45)}
 tr.fora-rede td{color:#4f6575}
 input[type=text]{font:inherit;font-size:14px;color:#173143;padding:9px 10px;border:1px solid #c9d9d4;border-radius:8px;background:#fff;min-height:40px}
 #dlgUnidEquipes{min-width:0}
+.paleta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.campo{border:1px solid #c9d9d4;background:#f6faf9;border-radius:8px;padding:6px 10px;font-size:13px;cursor:grab;user-select:none}
+.campo.usado{opacity:.45}
+.campo small{color:#4f6575;margin-right:4px}
+.zonas{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.zona{border:2px dashed #c9d9d4;border-radius:12px;padding:10px;min-height:96px;background:#fbfdfc}
+.zona.sobre{border-color:#176a86;background:#e8f4f1}
+.zona-topo{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.zona-topo select{min-height:34px;padding:4px 8px;font-size:13px}
+.zona-chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip-campo{display:inline-flex;align-items:center;gap:4px;background:#13334c;color:#fff;border-radius:8px;padding:4px 4px 4px 10px;font-size:13px;cursor:grab}
+.chip-campo button{background:transparent;border:0;color:#c9dbe4;min-width:28px;min-height:28px;border-radius:6px;font-size:14px}
+.chip-campo button:hover{background:#22506f;color:#fff}
+.chip-campo .valores{color:#f2d79b;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip-campo.filtro{background:#22506f;cursor:pointer}
+table.cruzada{min-width:0}
+table.cruzada th,table.cruzada td{white-space:nowrap}
+table.cruzada th.grupo{text-align:center;border-left:1px solid #e3ece9}
+table.cruzada td.cel{text-align:right;font-variant-numeric:tabular-nums;padding:0}
+table.cruzada td.cel button{width:100%;text-align:right;background:none;border:0;padding:9px 12px;font:inherit;color:#173143;cursor:pointer}
+table.cruzada td.cel button:hover,table.cruzada td.cel button:focus-visible{background:#e8f4f1;outline:2px solid #176a86;outline-offset:-2px}
+table.cruzada td.tot,table.cruzada th.tot{background:#f3f7f6;font-weight:700}
+table.cruzada tr.linha-total td{border-top:2px solid #13334c;background:#f3f7f6;font-weight:700}
+table.cruzada td.rot{color:#173143}
+table.cruzada td.rot.rep{color:transparent}
+table.cruzada td.var{text-align:right;font-variant-numeric:tabular-nums}
+.var.pos{color:#1f6b4f}.var.neg{color:#8c2a17}
+.lista-valores{max-height:50vh;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}
+.lista-valores label{display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0}
+.lista-valores small{color:#4f6575;margin-left:auto}

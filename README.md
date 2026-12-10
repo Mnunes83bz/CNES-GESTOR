@@ -4,7 +4,7 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais e Unidades (com a Regional_TAB editável). Em construção: Relatórios, Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável) e Relatórios. Em construção: Diagnóstico e Configurações.
 
 ## Como usar
 
@@ -62,3 +62,14 @@ npm run processar -- extrato.csv saida.json
 ## Dados pessoais
 
 Os extratos do CNES trazem nomes e CNS de profissionais. Eles **nunca** devem ser versionados neste repositório: o `.gitignore` bloqueia arquivos `.csv`, `.xlsx` e a pasta `dados/`.
+
+## Conferência dos relatórios
+
+Os 18 modelos prontos da tela Relatórios são recalculados de forma independente, em Python, e comparados com o motor:
+
+```bash
+npx tsx scripts/validar_relatorios.ts extrato.csv relatorios_motor.json   # motor + confere detalhe x célula
+python3 validacao/recalcular_relatorios.py relatorios_motor.json relatorios_motor_linhas.json
+```
+
+Com o extrato de 10/2026: 69.462 números comparados nos três modos de análise, zero diferenças; 4.210 células da rede com o detalhe batendo com o número.
