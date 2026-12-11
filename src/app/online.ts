@@ -42,9 +42,13 @@ const ESTILO = `
 .acesso input,.dlg-equipe input{font:inherit;font-size:15px;padding:10px;border:1px solid #c9d9d4;border-radius:8px;min-height:44px}
 .acesso .erro{color:#a3261b;font-size:13px;min-height:1em;margin:0}.acesso .erro:empty{display:none}
 .acesso .nota{font-size:12px;color:#4f6575;margin:0;line-height:1.5}
-.conta{display:flex;flex-direction:column;gap:6px;padding:12px 8px 0;border-top:1px solid #2c5370;font-size:12px;color:#a9c3d0}
-.conta b{color:#fff;font-size:13px}.conta .acoes{display:flex;flex-wrap:wrap;gap:6px}
+.conta{display:flex;flex-direction:column;gap:10px;margin-top:auto;padding:12px 10px;border-radius:12px;background:#1b4562;font-size:12px;color:#a9c3d0}
+.conta+.rodape-lateral{margin-top:0}
+.conta .quem{display:flex;align-items:center;gap:10px;min-width:0}.conta .quem>div{min-width:0}
+.avatar{flex:none;width:36px;height:36px;border-radius:50%;background:#3fb68f;color:#0e2a3d;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+.conta b{display:block;color:#fff;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.conta .acoes{display:flex;flex-wrap:wrap;gap:4px}.conta .acoes button{padding:4px 7px}
 .conta button{background:transparent;border:1px solid #4d7290;color:#c9dbe4;border-radius:6px;padding:4px 8px;font-size:12px;min-height:32px}
+.topo-cel-conta .avatar{width:32px;height:32px;font-size:12px}
 .conta button:hover{background:#1b4562;color:#fff}
 .aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60;box-shadow:0 8px 24px rgba(19,51,76,.18)}
 .pilha-avisos{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:60;max-width:380px}
@@ -197,10 +201,17 @@ function montarConta(u: Usuario) {
   const rodape = document.querySelector('.rodape-lateral');
   const div = document.createElement('div');
   div.className = 'conta';
-  div.innerHTML = `<span>Conectado como</span><b>${esc(u.nome)}</b>${u.admin ? '<button type="button" class="site" data-site hidden></button>' : ''}<div class="acoes">
+  const iniciais = u.nome.trim().split(/\s+/).filter(Boolean).map((p) => p[0]).filter((_, i, a) => i === 0 || i === a.length - 1).join('').toUpperCase() || '?';
+  div.innerHTML = `<div class="quem"><span class="avatar" aria-hidden="true">${esc(iniciais)}</span><div><span>Conectado como</span><b>${esc(u.nome)}</b></div></div>${u.admin ? '<button type="button" class="site" data-site hidden></button>' : ''}<div class="acoes">
     ${u.admin ? '<button type="button" data-equipe>Equipe</button>' : ''}
     <button type="button" data-senha>Trocar senha</button><button type="button" data-sair>Sair</button></div>`;
   rodape ? rodape.before(div) : document.querySelector('.lateral')?.append(div);
+  // No celular, o avatar da barra fina abre o menu, onde ficam a conta, Trocar senha e Sair.
+  const topo = document.getElementById('topoConta');
+  if (topo) {
+    topo.innerHTML = `<button type="button" aria-label="Conta de ${esc(u.nome)}: abrir o menu"><span class="avatar" aria-hidden="true">${esc(iniciais)}</span></button>`;
+    topo.querySelector('button')!.addEventListener('click', () => document.getElementById('btnMenu')?.click());
+  }
   div.querySelector('[data-sair]')!.addEventListener('click', sair);
   div.querySelector('[data-senha]')!.addEventListener('click', () => void pedirNovaSenha(false));
   div.querySelector('[data-equipe]')?.addEventListener('click', () => void abrirEquipe(u));

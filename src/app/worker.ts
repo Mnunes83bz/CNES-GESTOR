@@ -462,7 +462,13 @@ self.onmessage = async (e: MessageEvent) => {
     else if (m.tipo === 'painel') {
       const t = performance.now();
       const p = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));
-      post({ tipo: 'painel', id: m.id, painel: p, ms: Math.round(performance.now() - t) });
+      // Competência anterior (quando carregada): só os totais, para a variação nos números do Dashboard.
+      let anterior = null;
+      if (m.anterior) {
+        const a = painel(linhasDoEscopo(linhas, m.escopo as Escopo, m.anterior, cfg));
+        anterior = { comp: m.anterior, profissionais: a.profissionais, unidades: a.unidades, equipesAvaliadas: a.equipesAvaliadas, equipesPendentes: a.equipesPendentes, vinculosPendentes: a.vinculosPendentes };
+      }
+      post({ tipo: 'painel', id: m.id, painel: p, anterior, ms: Math.round(performance.now() - t) });
     } else if (m.tipo === 'equipes') {
       const es = listaEquipes(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg));
       post({ tipo: 'equipes', id: m.id, equipes: es });
