@@ -89,6 +89,11 @@ function abrir(p: Pagina) {
 }
 document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) => b.addEventListener('click', () => abrir(b.dataset.pagina as Pagina)));
 
+// ---------- seletor do topo ----------
+// A barra de modo, município e competência flutua à direita do título da tela. A largura dela muda com o
+// modo (o município só aparece nos modos estaduais); o cabeçalho reserva esse espaço para o texto não passar por baixo.
+new ResizeObserver(([e]) => document.documentElement.style.setProperty('--largura-barra', `${Math.ceil(e.contentRect.width)}px`)).observe($('controlesGlobais'));
+
 // ---------- como usar (guia) ----------
 // O guia tem partes só da versão online (login, Sair) e só do arquivo único; a classe do body escolhe quais aparecem.
 if (typeof ONLINE !== 'undefined' && ONLINE) document.body.classList.add('em-linha');

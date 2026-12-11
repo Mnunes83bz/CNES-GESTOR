@@ -46,7 +46,7 @@ const ESTILO = `
 .conta b{color:#fff;font-size:13px}.conta .acoes{display:flex;flex-wrap:wrap;gap:6px}
 .conta button{background:transparent;border:1px solid #4d7290;color:#c9dbe4;border-radius:6px;padding:4px 8px;font-size:12px;min-height:32px}
 .conta button:hover{background:#1b4562;color:#fff}
-.aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60}
+.aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60;box-shadow:0 8px 24px rgba(19,51,76,.18)}
 .pilha-avisos{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:60;max-width:380px}
 .pilha-avisos .aviso-nuvem{position:static;max-width:none}.aviso-nuvem.urgente{background:#fde7e5;border-color:#f3b4ad;color:#7a1d14}
 .conta .site{display:block;text-align:left;border:0;background:none;padding:2px 0;min-height:0;color:#a9c3d0;font-size:12px;cursor:pointer}

@@ -222,3 +222,7 @@ body:not(.em-linha) .so-online,body.em-linha .so-offline{display:none!important}
   .guia p,.guia li,.guia dd,.guia-tabela td{font-size:12px;line-height:1.5}
   .guia a,.guia .link{color:#173143;text-decoration:none;font-weight:600}
 }
+/* O seletor do topo flutua ao lado do título: o texto do cabeçalho deixa o espaço dele livre (largura medida em main.ts). */
+@media (min-width:1101px){main>section .cabecalho>div:first-child{max-width:calc(100% - var(--largura-barra,0px) - 24px)}}
+/* Avisos flutuantes no canto (versão online): sobra espaço no fim da página para rolar o conteúdo para fora deles. */
+body:has(> .pilha-avisos) main,body:has(> .aviso-nuvem) main{padding-bottom:280px}
