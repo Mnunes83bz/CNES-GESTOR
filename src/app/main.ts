@@ -294,6 +294,37 @@ document.addEventListener('click', (e) => {
   diagnostico.editarCodigo(tipo as 'vinculo' | 'cbo' | 'equipe', codigo);
 }, true);
 
+// ---------- ordenar as tabelas pelo cabeçalho ----------
+type Tabela = 'eq' | 'pr' | 'un';
+/** Coluna e sentido escolhidos em cada tabela (null = a ordem padrão da ferramenta). */
+const ordens: Record<Tabela, { chave: string; dir: 1 | -1 } | null> = { eq: null, pr: null, un: null };
+/** Ordena a lista pela coluna escolhida. Números comparam como números; textos em ordem alfabética (A-Z do português). */
+function ordenar<T>(lista: T[], tabela: Tabela, valor: (x: T, chave: string) => unknown = (x, k) => (x as Record<string, unknown>)[k]): T[] {
+  const o = ordens[tabela]; if (!o) return lista;
+  return [...lista].sort((a, b) => {
+    const x = valor(a, o.chave), y = valor(b, o.chave);
+    const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), 'pt-BR', { numeric: true, sensitivity: 'base' });
+    return r * o.dir;
+  });
+}
+/** Cabeçalho clicável, com a setinha da coluna ordenada. */
+function cab(tabela: Tabela, chave: string, rotulo: string, numero = false) {
+  const o = ordens[tabela], ativo = o?.chave === chave;
+  const seta = ativo ? (o!.dir > 0 ? '▲' : '▼') : '↕';
+  const dica = ativo ? (o!.dir > 0 ? (numero ? 'do menor para o maior' : 'de A a Z') : (numero ? 'do maior para o menor' : 'de Z a A')) : 'clique para ordenar';
+  return `<th aria-sort="${ativo ? (o!.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="ordenar${ativo ? ' ativo' : ''}" data-ordem="${tabela}|${chave}|${numero ? 1 : 0}" title="Ordenar por ${esc(rotulo.toLowerCase())}: ${dica}">${esc(rotulo)}<span class="seta" aria-hidden="true">${seta}</span></button></th>`;
+}
+document.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ordem]'); if (!b) return;
+  const [tabela, chave, numero] = b.dataset.ordem!.split('|') as [Tabela, string, string];
+  const o = ordens[tabela];
+  // 1º clique: textos de A a Z, números do maior para o menor; o clique seguinte inverte.
+  ordens[tabela] = { chave, dir: o?.chave === chave ? (o.dir === 1 ? -1 : 1) : numero === '1' ? -1 : 1 };
+  if (tabela === 'eq') { estado.paginaEq = 0; desenharEquipes(); }
+  else if (tabela === 'pr') { estado.paginaPr = 0; desenharProfs(); }
+  else { estado.paginaUn = 0; desenharUnidades(); }
+});
+
 // ---------- equipes ----------
 const POR_PAGINA = 100;
 const NOMES_SIT: Record<string, string> = { 'À CLASSIFICAR': 'À classificar', CLASSIFICADA: 'Classificadas', 'NÃO AVALIADA (fora da APS)': 'Fora da APS' };
@@ -329,12 +360,12 @@ function desenharEquipes() {
   const chips: [string, string, number][] = [['', 'Todas', semSit.length], ['CLASSIFICADA', 'Classificadas', n('CLASSIFICADA')], ['À CLASSIFICAR', 'À classificar', n('À CLASSIFICAR')], ['NÃO AVALIADA (fora da APS)', 'Fora da APS', n('NÃO AVALIADA (fora da APS)')]];
   $('eqResumo').innerHTML = chips.filter(([v, , q]) => !v || q).map(([v, r, q]) => `<button type="button" class="chip" data-situacao="${esc(v)}" aria-pressed="${(f.situacao ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
 
-  const lista = filtrarEquipes(es, f);
+  const lista = ordenar(filtrarEquipes(es, f), 'eq');
   const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   estado.paginaEq = Math.min(estado.paginaEq, paginas - 1);
   const pagina = lista.slice(estado.paginaEq * POR_PAGINA, (estado.paginaEq + 1) * POR_PAGINA);
   const selo = (s: string) => `<span class="selo ${s === 'À CLASSIFICAR' ? 'pend' : s.startsWith('NÃO AVALIADA') ? 'fora' : ''}">${esc(NOMES_SIT[s] ?? s)}</span>`;
-  $('tabelaEquipes').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Equipe</th><th>INE</th><th>Tipo</th><th>Situação</th><th>Membros</th><th>CH total</th><th>Composição</th></tr></thead><tbody>`
+  $('tabelaEquipes').innerHTML = `<thead><tr>${cab('eq', 'municipio', 'Município')}${cab('eq', 'unidade', 'Unidade')}${cab('eq', 'equipe', 'Equipe')}${cab('eq', 'ine', 'INE')}${cab('eq', 'sigla', 'Tipo')}${cab('eq', 'situacao', 'Situação')}${cab('eq', 'membros', 'Membros', true)}${cab('eq', 'ch', 'CH total', true)}<th>Composição</th></tr></thead><tbody>`
     + pagina.map((e) => `<tr><td>${esc(e.municipio)}</td><td>${esc(e.unidade)}</td><td><button type="button" class="link" data-equipe="${esc(e.chave)}">${esc(e.equipe)}</button></td><td class="num">${esc(e.ine)}</td><td>${botaoRegra('equipe', e.codigoTipo, e.sigla === AC ? '<span class="selo pend">À classificar</span>' : esc(e.sigla), `Classificar o tipo de equipe ${e.codigoTipo}`)}</td><td>${selo(e.situacao)}</td><td class="num">${e.membros}</td><td class="num">${fmt(e.ch)}h</td><td style="min-width:260px">${esc(e.composicao)}</td></tr>`).join('')
     + (pagina.length ? '' : '<tr><td colspan="9" class="sub">Nenhuma equipe com esses filtros.</td></tr>') + '</tbody>';
   $('eqContagem').textContent = lista.length ? `${fmt(estado.paginaEq * POR_PAGINA + 1)}–${fmt(estado.paginaEq * POR_PAGINA + pagina.length)} de ${fmt(lista.length)} equipes` : '0 equipes';
@@ -406,7 +437,7 @@ function desenharProfs() {
   $('prResumo').innerHTML = ([['', 'Todos', base.length], ['multiplo', 'Vínculos múltiplos', nMult], ['excesso', 'Possível excesso de carga', nExc]] as [string, string, number][])
     .map(([v, r, q]) => `<button type="button" class="chip" data-alerta="${v}" aria-pressed="${(f.alerta ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
 
-  const lista = filtrarProfissionais(ps, f);
+  const lista = ordenar(filtrarProfissionais(ps, f), 'pr', (p, k) => k === 'alertas' ? (p.excessoAps ? 2 : 0) + (p.excessoTotal ? 2 : 0) + (p.multiplo ? 1 : 0) : (p as unknown as Record<string, unknown>)[k]);
   const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   estado.paginaPr = Math.min(estado.paginaPr, paginas - 1);
   const pag = lista.slice(estado.paginaPr * POR_PAGINA, (estado.paginaPr + 1) * POR_PAGINA);
@@ -415,7 +446,7 @@ function desenharProfs() {
     p.excessoAps ? `<span class="selo alerta">APS ${fmt(p.chAps)}h</span>` : '',
     p.excessoTotal ? `<span class="selo alerta">Estado ${fmt(p.chEstado)}h</span>` : '',
   ].filter(Boolean).join(' ');
-  $('tabelaProf').innerHTML = `<thead><tr><th>Profissional</th><th>CNS</th><th>Categoria</th><th>Vínculo</th><th>Unidades</th><th>Equipes</th><th>Carga no recorte</th><th>Carga na APS</th><th>Carga no estado</th><th>Alertas</th></tr></thead><tbody>`
+  $('tabelaProf').innerHTML = `<thead><tr>${cab('pr', 'nome', 'Profissional')}${cab('pr', 'cns', 'CNS')}${cab('pr', 'categorias', 'Categoria')}${cab('pr', 'tiposVinculo', 'Vínculo')}${cab('pr', 'unidades', 'Unidades', true)}${cab('pr', 'equipes', 'Equipes', true)}${cab('pr', 'ch', 'Carga no recorte', true)}${cab('pr', 'chAps', 'Carga na APS', true)}${cab('pr', 'chEstado', 'Carga no estado', true)}${cab('pr', 'alertas', 'Alertas', true)}</tr></thead><tbody>`
     + pag.map((p) => `<tr><td><button type="button" class="link" data-cns="${esc(p.cns)}">${esc(p.nome)}</button></td><td class="num">${esc(p.cns)}</td><td>${esc(p.categorias)}</td><td>${esc(p.tiposVinculo)}</td><td class="num">${p.unidades}</td><td class="num">${p.equipes}</td><td class="num">${fmt(p.ch)}h</td><td class="num">${fmt(p.chAps)}h</td><td class="num">${fmt(p.chEstado)}h${p.unidadesEstado > p.unidades ? ` <small class="sub">(${p.unidadesEstado} unid.)</small>` : ''}</td><td>${alertas(p)}</td></tr>`).join('')
     + (pag.length ? '' : '<tr><td colspan="10" class="sub">Nenhum profissional com esses filtros.</td></tr>') + '</tbody>';
   $('prContagem').textContent = lista.length ? `${fmt(estado.paginaPr * POR_PAGINA + 1)}–${fmt(estado.paginaPr * POR_PAGINA + pag.length)} de ${fmt(lista.length)} profissionais` : '0 profissionais';
@@ -522,6 +553,9 @@ function pedirUnidades() {
 }
 function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
 
+/** Valor de cada coluna da tabela de unidades para ordenar (o que aparece na tela). */
+const valorUnidade = (u: UnidadeLinha, k: string): unknown => k === 'unidade' ? (u.naTabela ? u.sigla : u.nome) : k === 'regional' ? (u.naTabela ? u.regional : '') : (u as unknown as Record<string, unknown>)[k];
+
 function desenharUnidades() {
   const us = estado.unids; if (!us) return;
   $('unVazio').classList.add('oculto'); $('unConteudo').classList.remove('oculto');
@@ -538,7 +572,7 @@ function desenharUnidades() {
   $('contadorUnid').textContent = fmt(fora); $('contadorUnid').classList.toggle('oculto', !fora || estado.escopo !== 'rede');
   $('unResumo').innerHTML = ([['', 'Todas', base.length], ['fora', 'Fora da Regional_TAB', n('fora')], ['tipo', 'Tipo à classificar', n('tipo')], ['baixa', 'Classificadas só pelo nome', n('baixa')]] as [string, string, number][])
     .filter(([v, , q]) => !v || q).map(([v, r, q]) => `<button type="button" class="chip" data-alerta-un="${v}" aria-pressed="${(f.alerta ?? '') === v}">${r} <b>${fmt(q)}</b></button>`).join('');
-  const lista = filtrarUnidades(us, f);
+  const lista = ordenar(filtrarUnidades(us, f), 'un', valorUnidade);
   const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   estado.paginaUn = Math.min(estado.paginaUn, paginas - 1);
   const pag = lista.slice(estado.paginaUn * POR_PAGINA, (estado.paginaUn + 1) * POR_PAGINA);
@@ -548,7 +582,7 @@ function desenharUnidades() {
   const naLista = new Set(lista.map((u) => u.cnes));
   for (const c of estado.marcadas) if (!naLista.has(c)) estado.marcadas.delete(c);
   const todasPag = pag.length > 0 && pag.every((u) => estado.marcadas.has(u.cnes));
-  $('tabelaUnid').innerHTML = `<thead><tr><th class="marca"><input type="checkbox" id="unMarcarPag" aria-label="Marcar as unidades desta página"${todasPag ? ' checked' : ''}></th><th>Município</th><th>CNES</th><th>Unidade</th><th>Regional</th><th>Tipo</th><th>Fonte</th><th>Equipes</th><th>Profissionais</th><th>Carga</th></tr></thead><tbody>`
+  $('tabelaUnid').innerHTML = `<thead><tr><th class="marca"><input type="checkbox" id="unMarcarPag" aria-label="Marcar as unidades desta página"${todasPag ? ' checked' : ''}></th>${cab('un', 'municipio', 'Município')}${cab('un', 'cnes', 'CNES')}${cab('un', 'unidade', 'Unidade')}${cab('un', 'regional', 'Regional')}${cab('un', 'tipo', 'Tipo')}${cab('un', 'fonte', 'Fonte')}${cab('un', 'equipes', 'Equipes', true)}${cab('un', 'profissionais', 'Profissionais', true)}${cab('un', 'ch', 'Carga', true)}</tr></thead><tbody>`
     + pag.map((u) => `<tr data-linha="${esc(u.cnes)}"${estado.marcadas.has(u.cnes) ? ' class="marcada"' : ''}><td class="marca"><input type="checkbox" data-marca="${esc(u.cnes)}" aria-label="Marcar ${esc(u.nome)}"${estado.marcadas.has(u.cnes) ? ' checked' : ''}></td><td>${esc(u.municipio)}</td><td class="num">${esc(u.cnes)}</td><td><button type="button" class="link" data-cnes="${esc(u.cnes)}">${esc(u.naTabela ? u.sigla : u.nome)}</button>${u.naTabela && u.sigla !== u.nome ? `<br><small class="sub">${esc(u.nome)}</small>` : ''}</td><td>${seloReg(u)}</td><td>${seloTipo(u)}</td><td><small>${esc(u.fonte)}${u.confianca && u.confianca !== '—' ? ` · ${esc(u.confianca.toLowerCase())}` : ''}</small></td><td class="num">${u.equipes}${u.equipesPendentes ? ` <span class="selo pend">${u.equipesPendentes} pend.</span>` : ''}</td><td class="num">${fmt(u.profissionais)}</td><td class="num">${fmt(u.ch)}h</td></tr>`).join('')
     + (pag.length ? '' : '<tr><td colspan="10" class="sub">Nenhuma unidade com esses filtros.</td></tr>') + '</tbody>';
   desenharLote(lista.length);
@@ -572,7 +606,7 @@ $('btnExportarUnid').addEventListener('click', () => {
 
 // ---------- unidades: classificar várias de uma vez ----------
 $<HTMLSelectElement>('loteTipo').insertAdjacentHTML('beforeend', TIPOS_UNIDADE.map((t) => `<option value="${t}">${t}</option>`).join(''));
-function listaUnFiltrada() { return estado.unids ? filtrarUnidades(estado.unids, estado.filtroUn) : []; }
+function listaUnFiltrada() { return estado.unids ? ordenar(filtrarUnidades(estado.unids, estado.filtroUn), 'un', valorUnidade) : []; }
 function desenharLote(total: number) {
   const n = estado.marcadas.size;
   $('unLote').classList.toggle('oculto', !n);

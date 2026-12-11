@@ -161,3 +161,8 @@ tr:hover .editavel::after,tr:focus-within .editavel::after{opacity:1}
 .link.regra{font-weight:500;text-decoration-style:dotted;color:inherit}
 .link.regra:hover{color:#176a86;text-decoration-style:solid}
 #tabelaUnid td.marca,#tabelaUnid th.marca{vertical-align:middle}
+/* Cabeçalhos que ordenam a tabela */
+th>.ordenar{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;font-weight:inherit;cursor:pointer;display:inline;text-align:left;min-height:0}
+th>.ordenar .seta{font-size:10px;color:#a3b4c0;margin-left:4px;white-space:nowrap}
+th>.ordenar:hover .seta,th>.ordenar.ativo .seta{color:#176a86}
+th>.ordenar.ativo{color:#12455a;font-weight:700}
