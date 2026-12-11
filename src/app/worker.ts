@@ -9,6 +9,7 @@ import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, nor
 import { definirLogo, gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
+import { abasComparacao, abasEvolucao, compararCompetencias, serieEvolucao, type FiltroEvolucao } from '../core/evolucao';
 import { aplicarRegras, cboRevisado, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
@@ -412,6 +413,29 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
   return { bytes, nome: `relatorio_${norm(p.titulo).replace(/[^a-z0-9]+/g, '-').slice(0, 50)}_${usaTodasComps(p) ? 'todas' : p.comp}.xlsx` };
 }
 
+// ---------- evolução e comparação entre competências ----------
+/** Linhas do modo e do município escolhidos, de todas as competências. */
+const recorteTodas = (escopo: Escopo) => linhasDoEscopo(linhas, escopo, '', cfg);
+function descreverFiltroEvo(f: FiltroEvolucao) {
+  return [f.categoria && `categoria ${ROTULO_CAT[f.categoria] ?? f.categoria}`, f.sigla && `tipo de equipe ${f.sigla}`].filter(Boolean).join(', ');
+}
+function opcoesEvolucao(ls: Linha[]) {
+  const cats = new Set(ls.map((l) => l.cat)), siglas = new Set(ls.map((l) => l.eq).filter((e) => e && e !== 'SEM EQUIPE'));
+  return { categorias: ORDEM_CATEGORIAS.filter(([c]) => cats.has(c as Linha['cat'])), siglas: [...siglas].sort((a, b) => a.localeCompare(b, 'pt-BR')) };
+}
+function exportarEvolucao(escopo: Escopo, f: FiltroEvolucao) {
+  const s = serieEvolucao(recorteTodas(escopo), f);
+  const filtros = descreverFiltroEvo(f);
+  const contexto = `${nomeEscopo(escopo)} · ${s.length} competência(s)${filtros ? ' · filtros: ' + filtros : ''} · carga: cada vínculo contado uma vez · equipe completa = equipe da APS que atinge a composição mínima`;
+  return { bytes: gerarXlsx(abasEvolucao(s, contexto)), nome: `evolucao_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}.xlsx` };
+}
+function exportarComparacao(escopo: Escopo, a: string, b: string, f: FiltroEvolucao) {
+  const c = compararCompetencias(recorteTodas(escopo), linhas, a, b, f);
+  const filtros = descreverFiltroEvo(f);
+  const contexto = `${nomeEscopo(escopo)} · ${competenciaExibicao(c.a)} comparada com ${competenciaExibicao(c.b)}${filtros ? ' · filtros: ' + filtros : ''} · profissional pelo CNS, equipe pelo CNES + INE · contém nomes e CNS`;
+  return { bytes: gerarXlsx(abasComparacao(c, contexto)), nome: `comparacao_${c.a}_${c.b}_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}.xlsx` };
+}
+
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
@@ -530,6 +554,16 @@ self.onmessage = async (e: MessageEvent) => {
         pendCbo: l.cat === 'OUTRO' && !!l.codCbo && !cboRevisado(l.codCbo, cfg) })) });
     } else if (m.tipo === 'exportarProfissionais') {
       const { bytes, nome } = exportarProfissionais(m.escopo as Escopo, m.comp, m.filtro);
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'evolucao') {
+      const t = performance.now();
+      const ls = recorteTodas(m.escopo as Escopo);
+      post({ tipo: 'evolucao', id: m.id, serie: serieEvolucao(ls, m.filtro ?? {}), opcoes: opcoesEvolucao(ls), ms: Math.round(performance.now() - t) });
+    } else if (m.tipo === 'comparar') {
+      const t = performance.now();
+      post({ tipo: 'comparacao', id: m.id, comparacao: compararCompetencias(recorteTodas(m.escopo as Escopo), linhas, m.a, m.b, m.filtro ?? {}), ms: Math.round(performance.now() - t) });
+    } else if (m.tipo === 'exportarEvolucao' || m.tipo === 'exportarComparacao') {
+      const { bytes, nome } = m.tipo === 'exportarEvolucao' ? exportarEvolucao(m.escopo as Escopo, m.filtro ?? {}) : exportarComparacao(m.escopo as Escopo, m.a, m.b, m.filtro ?? {});
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'exportarEquipes') {
       const { bytes, nome } = exportarEquipes(m.escopo as Escopo, m.comp, m.filtro);

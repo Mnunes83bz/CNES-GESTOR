@@ -166,6 +166,27 @@ th>.ordenar{background:none;border:0;padding:0;margin:0;font:inherit;color:inher
 th>.ordenar .seta{font-size:10px;color:#a3b4c0;margin-left:4px;white-space:nowrap}
 th>.ordenar:hover .seta,th>.ordenar.ativo .seta{color:#176a86}
 th>.ordenar.ativo{color:#12455a;font-weight:700}
+/* Evolução: gráficos de linha mês a mês e comparação entre competências */
+.graficos{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.grafico{position:relative}
+.grafico svg{display:block;width:100%;height:auto;overflow:visible}
+.grafico .eixo{font-size:11px;fill:#4f6575;font-variant-numeric:tabular-nums}
+.grafico .grade{stroke:#e6efec;stroke-width:1}
+.grafico .linha{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.grafico .ponto{stroke:#fff;stroke-width:2}
+.grafico .guia{stroke:#a9c3d0;stroke-width:1;stroke-dasharray:3 3}
+.grafico .rotulo{font-size:12px;font-weight:600;fill:#173143;font-variant-numeric:tabular-nums}
+.grafico .alvo{fill:transparent;cursor:crosshair}
+.legenda{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:#4f6575;margin:6px 0 8px}
+.legenda span{display:inline-flex;align-items:center;gap:6px}
+.legenda i{display:inline-block;width:14px;height:3px;border-radius:2px}
+.dica{position:absolute;pointer-events:none;background:#13334c;color:#fff;font-size:12px;line-height:1.5;border-radius:8px;padding:8px 10px;white-space:nowrap;transform:translate(-50%,-100%);z-index:3;font-variant-numeric:tabular-nums}
+.dica b{display:block;font-size:12px;color:#c9dbe4;font-weight:600}
+.delta{font-weight:600}.delta.sobe{color:#1f6b4f}.delta.desce{color:#8c2a17}
+.aviso-ev{margin:0;background:#fff7e6;border:1px solid #f1d39a;border-radius:12px;padding:12px 16px;color:#5c3b00;font-size:13px}
+.selo-mud{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+.selo-mud.ruim{background:#fbe9e5;color:#8c2a17}.selo-mud.bom{background:#e3f3ec;color:#1f6b4f}.selo-mud.neutro{background:#eef3f1;color:#4f6575}
+.kpi .delta{display:inline;font-size:inherit}
 /* ---------- Como usar (guia) ---------- */
 body:not(.em-linha) .so-online,body.em-linha .so-offline{display:none!important}
 .so-impressao{display:none}
