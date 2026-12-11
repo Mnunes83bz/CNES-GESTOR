@@ -25,13 +25,14 @@ const credencial = (globalThis as { __cnesCredencial?: { servidor: string; token
 if (credencial) worker.postMessage({ tipo: 'credencial', ...credencial });
 
 interface Pronto {
-  arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];
+  arquivos: { id: string; nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];
   repetidas: { comp: string; arquivos: string[] }[];
   substituidas: string[]; perdidas: string[];
   total: number; municipios: number; listaMunicipios: string[]; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
   restaurado?: boolean;
+  excluido?: { caminho: string; competencias: string[] };
 }
 
 type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'evolucao' | 'diagnostico' | 'configuracoes' | 'ajuda';
@@ -213,6 +214,19 @@ zona.addEventListener('drop', async (e) => {
   catch { if (e.dataTransfer.files.length) enviar(e.dataTransfer.files); }
 });
 $('btnLimparBase').addEventListener('click', () => { const b = $<HTMLButtonElement>('btnLimparBase'); b.disabled = true; b.textContent = 'Limpando…'; worker.postMessage({ tipo: 'limpar' }); });
+// Excluir um arquivo só (ex.: um recorte de teste), sem limpar o resto da base.
+$('listaBases').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-excluir]');
+  if (!b) return;
+  const comps = b.dataset.comps ? ` (competência ${b.dataset.comps})` : '';
+  const sozinho = document.querySelectorAll('#listaBases [data-excluir]').length === 1;
+  if (!confirm(`Excluir ${b.dataset.caminho}${comps} da base?\n\nEle sai da base e da cópia guardada ${ONDE_GUARDA}${sozinho ? '. É o único arquivo: a base fica vazia' : '; os outros arquivos continuam'}. Para tê-lo de volta, importe o arquivo de novo.`)) return;
+  document.querySelectorAll<HTMLButtonElement>('#listaBases [data-excluir], #btnLimparBase').forEach((x) => { x.disabled = true; });
+  b.textContent = 'Excluindo…';
+  $('erroImportar').classList.add('oculto');
+  $('textoProgresso').textContent = 'Excluindo o arquivo e refazendo a base…';
+  worker.postMessage({ tipo: 'excluirArquivo', id: b.dataset.excluir });
+});
 $('btnEscolher').addEventListener('click', () => $<HTMLInputElement>('entradaArquivo').click());
 $('btnEscolherPasta').addEventListener('click', () => $<HTMLInputElement>('entradaPasta').click());
 $<HTMLInputElement>('entradaPasta').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.files) enviar(i.files, true); i.value = ''; });
@@ -230,12 +244,14 @@ function desenharImportado(p: Pronto) {
   ].filter(Boolean);
   const trocas = [
     p.substituidas.length ? `<div class="base"><div><b>Competência ${p.substituidas.map(competenciaExibicao).join(', ')} substituída</b><small>Já estava na base; ficou a do arquivo importado agora.</small></div></div>` : '',
+    p.excluido ? `<div class="base"><div><b>${esc(p.excluido.caminho)} excluído da base</b><small>${p.excluido.competencias.length ? `Competência ${p.excluido.competencias.map(competenciaExibicao).join(', ')} saiu da base e da cópia guardada.` : 'Saiu da base e da cópia guardada.'}</small></div></div>` : '',
     p.perdidas.length ? `<div class="base aviso"><div><b>Competência ${p.perdidas.map(competenciaExibicao).join(', ')} saiu da base</b><small>Ela estava no mesmo arquivo de uma competência substituída. Importe-a de novo se precisar.</small></div></div>` : '',
   ].join('');
+  const excluir = (a: Pronto['arquivos'][number]) => `<button type="button" class="btn fantasma excluir" data-excluir="${esc(a.id)}" data-caminho="${esc(a.caminho)}" data-comps="${esc(a.competencias.map(competenciaExibicao).join(', '))}" aria-label="Excluir ${esc(a.caminho)} da base">Excluir</button>`;
   $('listaBases').innerHTML = trocas + (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
     + p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
-    ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div></div>`
-    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b>${a.novo ? ' <span class="selo">novo</span>' : ''}<small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div></div>`).join('')
+    ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div>${excluir(a)}</div>`
+    : `<div class="base${alertas(a).length ? ' aviso' : ''}"><div><b>${esc(a.caminho)}</b>${a.novo ? ' <span class="selo">novo</span>' : ''}<small><b>${compsTexto(a)}</b> · ${fmt(a.linhas)} linhas${a.duplicadas ? ` · ${fmt(a.duplicadas)} duplicadas ignoradas` : ''}${alertas(a).map((t) => `<br>${esc(t)}`).join('')}</small></div>${excluir(a)}</div>`).join('')
     + `<p class="sub">Base atual: <b>${fmt(p.total)}</b> registros · ${fmt(p.municipios)} municípios · competência ${p.competencias.map(competenciaExibicao).join(', ') || 'não identificada'}.</p>`;
   $('listaColunas').innerHTML = p.colunas.map((c) => `<li><span>${esc(c.rotulo)}</span><b class="${c.ok ? 'ok' : 'falta'}">${c.ok ? 'OK' : 'Ausente'}</b></li>`).join('')
     + `<li><span>CBO com código reconhecido</span><b class="${p.cboReconhecido > 0.99 ? 'ok' : 'falta'}">${pct(p.cboReconhecido, 1)}</b></li>`;
@@ -825,6 +841,8 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
   else if (m.tipo === 'pronto') {
     estado.pronto = m as Pronto; desenharImportado(m as Pronto);
+    $<HTMLButtonElement>('btnLimparBase').disabled = false;
+    if (m.excluido) $('textoProgresso').textContent = 'Arquivo excluído da base';
     if (m.restaurado) { $('textoProgresso').textContent = 'Base guardada recuperada'; if (estado.pagina === 'importar') abrir('dashboard'); }
   }
   else if (m.tipo === 'restaurando') {
@@ -859,7 +877,9 @@ worker.onmessage = (e: MessageEvent) => {
     else salvarRegional(m.unidades, `Importada de ${m.nome}`, `${fmt(m.unidades.length)} unidades importadas${m.ignoradas ? `, ${m.ignoradas} linhas sem CNES ignoradas` : ''}${m.duplicadas ? `, ${m.duplicadas} CNES repetidos (ficou a última linha)` : ''}. A tabela anterior pode ser recuperada em “Desfazer”.`);
   }
   else if (m.tipo === 'arquivo') baixar(m.nome, m.bytes);
-  else if (m.tipo === 'erro') { mostrarErro('Não foi possível processar: ' + m.mensagem); $('dashCarregando').classList.add('oculto'); }
+  else if (m.tipo === 'erro') {
+    document.querySelectorAll<HTMLButtonElement>('#listaBases [data-excluir], #btnLimparBase').forEach((x) => { x.disabled = false; if (x.dataset.excluir) x.textContent = 'Excluir'; });
+    mostrarErro('Não foi possível processar: ' + m.mensagem); $('dashCarregando').classList.add('oculto'); }
 };
 worker.onerror = (e) => mostrarErro('Erro no processamento: ' + e.message);
 

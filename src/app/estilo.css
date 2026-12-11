@@ -60,6 +60,7 @@ td.num{font-variant-numeric:tabular-nums}
 .base{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border:1px solid #e3ece9;border-radius:10px;padding:12px 14px;margin-top:10px}
 .base.aviso{border-color:#f1d39a;background:#fffaf0}.base.aviso small{color:#7a4b00}
 .base small{display:block;color:#4f6575}
+.base>div{flex:1 1 240px;min-width:0}.base .excluir{padding:6px 14px;min-height:36px;font-size:13px}.base .excluir:hover{color:#8c2a17;border-color:#e3b5aa}
 .progresso{height:12px;background:#e6efec;border-radius:8px;margin:14px 0 12px}.progresso div{height:12px;background:#176a86;border-radius:8px;transition:width .2s}
 .etapas{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:#4f6575}
 .etapas .feito{color:#1f6b4f}.etapas .agora{color:#13334c;font-weight:600}
