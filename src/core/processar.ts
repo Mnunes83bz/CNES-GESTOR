@@ -99,7 +99,8 @@ export function processar(cabecalho: string[], linhasBrutas: unknown[][], cfg: C
     }
     linhas[b.i] = {
       i: b.i, comp: b.comp, cnes: b.cnes, municipio: s(r, 'municipio'), nome: s(r, 'nome'),
-      regional: t?.regional || AC, sigla: t?.sigla || AC,
+      // Unidade na tabela sem regional ou sigla (ex.: classificada só pelo tipo): continua "na tabela".
+      regional: t ? t.regional || SEM_REGIONAL : AC, sigla: t ? t.sigla || s(r, 'nome') || b.cnes : AC,
       tip: u.tipo, tipFonte: u.fonte, tipConfianca: u.confianca, tipMotivo: u.motivo,
       equipe: b.equipe, ine: b.ine, eq: b.eq, eqRaw: s(r, 'tipoEquipe'), chaveEquipe: b.chaveEquipe,
       cheq: b.chaveEquipe ? situacao.get(b.chaveEquipe)! : 'NÃO VINCULADO A EQUIPE',
@@ -119,6 +120,9 @@ export function processar(cabecalho: string[], linhasBrutas: unknown[][], cfg: C
 }
 
 /** Rede principal: município, natureza, gestão e atendimento SUS, avaliados uma vez por linha. */
+/** Regional de uma unidade que está na Regional_TAB sem regional definida. */
+export const SEM_REGIONAL = 'SEM REGIONAL';
+
 export function naRede(l: Linha, cfg: Config): boolean {
   const r = cfg.rede;
   return norm(l.municipio) === norm(r.municipio) && l.nj === r.natureza

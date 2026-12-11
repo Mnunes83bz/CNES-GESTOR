@@ -300,7 +300,9 @@ export function iniciarDiagnostico(ctx: Contexto) {
     /** Abre o diálogo de regra para um código (usado pela tela Configurações). */
     editarCodigo(tipo: TipoRegra, codigo: string) {
       const original = st.regras.find((r) => r.tipo === tipo && r.codigo === codigo);
-      abrirRegra({ tipo, codigos: [codigo], original });
+      // Aberta de outra tela (Profissionais, Equipes): se o código é uma pendência, mostra os registros dela.
+      const grupo = original ? undefined : st.diag?.[tipo === 'vinculo' ? 'vinculos' : tipo === 'cbo' ? 'cbos' : 'equipes'].find((g) => g.codigo === codigo);
+      abrirRegra({ tipo, codigos: [codigo], original, grupo });
     },
     reprocessado(ms: number) { avisar(`${$('rgAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); },
     arquivoPronto() { const b = $<HTMLButtonElement>('btnExportarDiag'); b.disabled = !st.diag; b.textContent = 'Exportar pendências (XLSX)'; },

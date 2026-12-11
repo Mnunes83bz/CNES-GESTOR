@@ -2,7 +2,7 @@
 import type { EquipeLinha, FiltroEquipes, FiltroProfissionais, FiltroUnidades, Painel, ProfissionalLinha, UnidadeLinha } from '../core/agregar';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades } from '../core/agregar';
 import { AC, CONFIG_PADRAO } from '../config/padrao';
-import { limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
+import { classificarEmLote, limparUnidade, TIPOS_UNIDADE, type Unidade } from '../core/regional';
 import { iniciarRelatorios } from './relatorios';
 import { iniciarDiagnostico } from './diagnostico';
 import { iniciarConfiguracoes } from './configuracoes';
@@ -26,7 +26,7 @@ interface Pronto {
   arquivos: { nome: string; caminho: string; linhas: number; duplicadas: number; competencias: string[]; semCompetencia: number; competenciaNome: string; novo: boolean }[];
   repetidas: { comp: string; arquivos: string[] }[];
   substituidas: string[]; perdidas: string[];
-  total: number; municipios: number; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
+  total: number; municipios: number; listaMunicipios: string[]; colunas: { rotulo: string; ok: boolean }[]; cboReconhecido: number;
   competencias: string[]; config: { versao: string; data: string; unidades: number; regrasVinculo: number };
   tempos: { leitura: number; classificacao: number; total: number };
   restaurado?: boolean;
@@ -37,6 +37,7 @@ const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
   escopo: 'rede',
+  municipio: '',
   comp: '',
   painel: null as Painel | null,
   pedido: 0,
@@ -54,6 +55,7 @@ const estado = {
   pedidoUn: 0,
   filtroUn: {} as FiltroUnidades,
   paginaUn: 0,
+  marcadas: new Set<string>(),
   regional: [] as Unidade[],
   regionalInfo: '',
   baseGuardada: '',
@@ -180,13 +182,36 @@ function desenharImportado(p: Pronto) {
   // controles do painel
   $<HTMLSelectElement>('selComp').innerHTML = p.competencias.map((c) => `<option value="${esc(c)}">${esc(competenciaExibicao(c))}</option>`).join('') || '<option value="">—</option>';
   estado.comp = p.competencias[0] ?? '';
+  $<HTMLSelectElement>('selMunicipio').innerHTML = '<option value="">Todos os municípios</option>' + (p.listaMunicipios ?? []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  if (estado.municipio && !(p.listaMunicipios ?? []).includes(estado.municipio)) definirMunicipio('');
+  $<HTMLSelectElement>('selMunicipio').value = estado.municipio;
   pedirTudo();
 }
 $('btnIrDashboard').addEventListener('click', () => abrir('dashboard'));
 
 // ---------- dashboard ----------
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
-$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => { estado.escopo = (e.target as HTMLSelectElement).value; pedirTudo(); });
+/** Nome do recorte para os subtítulos, com o município quando há um escolhido. */
+const nomeEscopo = () => NOMES_ESCOPO[estado.escopo] + (estado.municipio && estado.escopo !== 'rede' ? ` · ${estado.municipio}` : '');
+/** O município vale para todas as telas; no modo Rede ele some, porque a rede já é um município só. */
+function definirMunicipio(m: string) {
+  estado.municipio = m;
+  $<HTMLSelectElement>('selMunicipio').value = m;
+  worker.postMessage({ tipo: 'municipio', valor: m });
+}
+function mudarEscopo(e: string) {
+  estado.escopo = e;
+  $<HTMLSelectElement>('selEscopo').value = e;
+  $('rotMunicipio').classList.toggle('oculto', e === 'rede');
+  if (e === 'rede' && estado.municipio) definirMunicipio('');
+  pedirTudo();
+}
+$<HTMLSelectElement>('selEscopo').addEventListener('change', (e) => mudarEscopo((e.target as HTMLSelectElement).value));
+$<HTMLSelectElement>('selMunicipio').addEventListener('change', (e) => {
+  definirMunicipio((e.target as HTMLSelectElement).value);
+  estado.paginaEq = 0; estado.paginaPr = 0; estado.paginaUn = 0;
+  pedirTudo();
+});
 $<HTMLSelectElement>('selComp').addEventListener('change', (e) => { estado.comp = (e.target as HTMLSelectElement).value; pedirTudo(); });
 let timerBusca = 0;
 $<HTMLInputElement>('buscaEquipe').addEventListener('input', (e) => {
@@ -206,7 +231,7 @@ function desenharPainel(p: Painel, ms: number) {
   $('dashCarregando').classList.add('oculto');
   $('dashVazio').classList.add('oculto');
   $('dashConteudo').classList.remove('oculto');
-  $('dashSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  $('dashSub').textContent = `${nomeEscopo()} · competência ${competenciaExibicao(estado.comp)}`;
   $('contadorEquipes').textContent = fmt(p.equipesPendentes);
   $('contadorEquipes').classList.toggle('oculto', !p.equipesPendentes);
 
@@ -257,6 +282,18 @@ $('pendencias').addEventListener('click', (e) => {
   abrir('equipes'); desenharEquipes();
 });
 
+// ---------- classificar dali mesmo (regras do Diagnóstico) ----------
+/** Texto que vira botão para criar ou editar a regra do código (vínculo, CBO ou tipo de equipe). Sem código, fica só o texto. */
+function botaoRegra(tipo: 'vinculo' | 'cbo' | 'equipe', codigo: string, html: string, titulo: string) {
+  return codigo ? `<button type="button" class="link regra editavel" data-regra="${tipo}|${esc(codigo)}" title="${esc(titulo)}">${html}</button>` : html;
+}
+document.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-regra]'); if (!b) return;
+  e.stopPropagation();
+  const [tipo, codigo] = b.dataset.regra!.split('|');
+  diagnostico.editarCodigo(tipo as 'vinculo' | 'cbo' | 'equipe', codigo);
+}, true);
+
 // ---------- equipes ----------
 const POR_PAGINA = 100;
 const NOMES_SIT: Record<string, string> = { 'À CLASSIFICAR': 'À classificar', CLASSIFICADA: 'Classificadas', 'NÃO AVALIADA (fora da APS)': 'Fora da APS' };
@@ -278,7 +315,7 @@ function desenharEquipes() {
   const es = estado.equipes; if (!es) return;
   $('eqVazio').classList.add('oculto'); $('eqConteudo').classList.remove('oculto');
   ($('btnExportarEquipes') as HTMLButtonElement).disabled = false;
-  $('eqSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  $('eqSub').textContent = `${nomeEscopo()} · competência ${competenciaExibicao(estado.comp)}`;
   const f = estado.filtro;
   const uniq = (k: keyof EquipeLinha) => [...new Set(es.map((e) => String(e[k])))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   f.tipoUnidade = opcoes('fTipoUnidade', uniq('tipoUnidade'), 'Todos', f.tipoUnidade);
@@ -298,7 +335,7 @@ function desenharEquipes() {
   const pagina = lista.slice(estado.paginaEq * POR_PAGINA, (estado.paginaEq + 1) * POR_PAGINA);
   const selo = (s: string) => `<span class="selo ${s === 'À CLASSIFICAR' ? 'pend' : s.startsWith('NÃO AVALIADA') ? 'fora' : ''}">${esc(NOMES_SIT[s] ?? s)}</span>`;
   $('tabelaEquipes').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Equipe</th><th>INE</th><th>Tipo</th><th>Situação</th><th>Membros</th><th>CH total</th><th>Composição</th></tr></thead><tbody>`
-    + pagina.map((e) => `<tr><td>${esc(e.municipio)}</td><td>${esc(e.unidade)}</td><td><button type="button" class="link" data-equipe="${esc(e.chave)}">${esc(e.equipe)}</button></td><td class="num">${esc(e.ine)}</td><td>${esc(e.sigla)}</td><td>${selo(e.situacao)}</td><td class="num">${e.membros}</td><td class="num">${fmt(e.ch)}h</td><td style="min-width:260px">${esc(e.composicao)}</td></tr>`).join('')
+    + pagina.map((e) => `<tr><td>${esc(e.municipio)}</td><td>${esc(e.unidade)}</td><td><button type="button" class="link" data-equipe="${esc(e.chave)}">${esc(e.equipe)}</button></td><td class="num">${esc(e.ine)}</td><td>${botaoRegra('equipe', e.codigoTipo, e.sigla === AC ? '<span class="selo pend">À classificar</span>' : esc(e.sigla), `Classificar o tipo de equipe ${e.codigoTipo}`)}</td><td>${selo(e.situacao)}</td><td class="num">${e.membros}</td><td class="num">${fmt(e.ch)}h</td><td style="min-width:260px">${esc(e.composicao)}</td></tr>`).join('')
     + (pagina.length ? '' : '<tr><td colspan="9" class="sub">Nenhuma equipe com esses filtros.</td></tr>') + '</tbody>';
   $('eqContagem').textContent = lista.length ? `${fmt(estado.paginaEq * POR_PAGINA + 1)}–${fmt(estado.paginaEq * POR_PAGINA + pagina.length)} de ${fmt(lista.length)} equipes` : '0 equipes';
   ($('pgAnterior') as HTMLButtonElement).disabled = estado.paginaEq === 0;
@@ -355,7 +392,7 @@ function desenharProfs() {
   const ps = estado.profs; if (!ps) return;
   $('prVazio').classList.add('oculto'); $('prConteudo').classList.remove('oculto');
   ($('btnExportarProf') as HTMLButtonElement).disabled = false;
-  $('prSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  $('prSub').textContent = `${nomeEscopo()} · competência ${competenciaExibicao(estado.comp)}`;
   const f = estado.filtroPr;
   const uniq = (k: 'categorias' | 'tiposVinculo') => [...new Set(ps.flatMap((p) => p[k].split(', ')))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   f.categoria = opcoes('pCategoria', uniq('categorias'), 'Todas', f.categoria);
@@ -408,11 +445,18 @@ $('tabelaProf').addEventListener('click', (e) => {
   $('dlgProfAlerta').classList.toggle('oculto', !avisos.length);
   $('dlgProfTabela').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>';
   dlgP.showModal();
+  profAberto = p.cns;
   worker.postMessage({ tipo: 'profissional', cns: p.cns, comp: estado.comp });
 });
-function desenharVinculos(vs: { municipio: string; unidade: string; nj: string; cbo: string; vin: string; vinRaw: string; equipe: string; eq: string; ch: number; rede: boolean }[]) {
+let profAberto = '';
+function desenharVinculos(vs: { municipio: string; unidade: string; nj: string; cbo: string; cat: string; vin: string; vinRaw: string; equipe: string; eq: string; ch: number; rede: boolean; codVin: string; codCbo: string; codEq: string; pendCbo: boolean }[]) {
+  const pend = '<span class="selo pend">À classificar</span>';
+  $('dlgProfNota').classList.toggle('oculto', !vs.some((v) => v.codVin || v.codCbo || v.codEq));
   $('dlgProfTabela').innerHTML = `<thead><tr><th>Município</th><th>Unidade</th><th>Natureza</th><th>CBO</th><th>Vínculo</th><th>Equipe</th><th>Carga</th></tr></thead><tbody>`
-    + vs.map((v) => `<tr class="${v.rede ? '' : 'fora-rede'}"><td>${esc(v.municipio)}</td><td>${esc(v.unidade)}${v.rede ? ' <span class="selo">rede</span>' : ''}</td><td>${esc(v.nj)}</td><td>${esc(v.cbo)}</td><td title="${esc(v.vinRaw)}">${esc(v.vin)}</td><td>${esc(v.equipe)}${v.eq && v.eq !== 'SEM EQUIPE' ? ` <small class="sub">${esc(v.eq)}</small>` : ''}</td><td class="num">${fmt(v.ch)}h</td></tr>`).join('') + '</tbody>';
+    + vs.map((v) => `<tr class="${v.rede ? '' : 'fora-rede'}"><td>${esc(v.municipio)}</td><td>${esc(v.unidade)}${v.rede ? ' <span class="selo">rede</span>' : ''}</td><td>${esc(v.nj)}</td>`
+      + `<td>${botaoRegra('cbo', v.codCbo, esc(v.cbo) + (v.pendCbo ? ' ' + '<span class="selo pend">sem categoria</span>' : ''), `Classificar a família de CBO ${v.codCbo}`)}</td>`
+      + `<td title="${esc(v.vinRaw)}">${botaoRegra('vinculo', v.codVin, v.vin === AC ? pend : esc(v.vin), `Classificar o vínculo ${v.codVin} (${v.vinRaw})`)}</td>`
+      + `<td>${esc(v.equipe)}${v.eq && v.eq !== 'SEM EQUIPE' ? ` <small class="sub">${botaoRegra('equipe', v.codEq, v.eq === AC ? pend : esc(v.eq), `Classificar o tipo de equipe ${v.codEq}`)}</small>` : ''}</td><td class="num">${fmt(v.ch)}h</td></tr>`).join('') + '</tbody>';
 }
 $('btnExportarProf').addEventListener('click', () => {
   const b = $<HTMLButtonElement>('btnExportarProf'); b.disabled = true; b.textContent = 'Gerando…';
@@ -473,6 +517,7 @@ $('btnRegPadrao').addEventListener('click', () => salvarRegional(CONFIG_PADRAO.r
 function pedirUnidades() {
   if (!estado.pronto) return;
   estado.pedidoUn++;
+  estado.marcadas.clear();
   worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
 }
 function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
@@ -481,7 +526,7 @@ function desenharUnidades() {
   const us = estado.unids; if (!us) return;
   $('unVazio').classList.add('oculto'); $('unConteudo').classList.remove('oculto');
   ($('btnExportarUnid') as HTMLButtonElement).disabled = false;
-  $('unSub').textContent = `${NOMES_ESCOPO[estado.escopo]} · competência ${competenciaExibicao(estado.comp)}`;
+  $('unSub').textContent = `${nomeEscopo()} · competência ${competenciaExibicao(estado.comp)}`;
   const f = estado.filtroUn;
   f.regional = opcoes('uRegional', [...new Set(us.filter((u) => u.naTabela).map((u) => u.regional))].sort(), 'Todas', f.regional);
   f.tipo = opcoes('uTipo', [...new Set(us.map((u) => u.tipo))].sort(), 'Todos', f.tipo);
@@ -497,10 +542,16 @@ function desenharUnidades() {
   const paginas = Math.max(1, Math.ceil(lista.length / POR_PAGINA));
   estado.paginaUn = Math.min(estado.paginaUn, paginas - 1);
   const pag = lista.slice(estado.paginaUn * POR_PAGINA, (estado.paginaUn + 1) * POR_PAGINA);
-  const seloTipo = (u: UnidadeLinha) => u.tipo === AC ? '<span class="selo pend">À classificar</span>' : `<b>${esc(u.tipo)}</b>`;
-  $('tabelaUnid').innerHTML = `<thead><tr><th>Município</th><th>CNES</th><th>Unidade</th><th>Regional</th><th>Tipo</th><th>Fonte</th><th>Equipes</th><th>Profissionais</th><th>Carga</th></tr></thead><tbody>`
-    + pag.map((u) => `<tr><td>${esc(u.municipio)}</td><td class="num">${esc(u.cnes)}</td><td><button type="button" class="link" data-cnes="${esc(u.cnes)}">${esc(u.naTabela ? u.sigla : u.nome)}</button>${u.naTabela ? `<br><small class="sub">${esc(u.nome)}</small>` : ''}</td><td>${u.naTabela ? esc(u.regional) : '<span class="selo fora">fora da tabela</span>'}</td><td>${seloTipo(u)}</td><td><small>${esc(u.fonte)}${u.confianca && u.confianca !== '—' ? ` · ${esc(u.confianca.toLowerCase())}` : ''}</small></td><td class="num">${u.equipes}${u.equipesPendentes ? ` <span class="selo pend">${u.equipesPendentes} pend.</span>` : ''}</td><td class="num">${fmt(u.profissionais)}</td><td class="num">${fmt(u.ch)}h</td></tr>`).join('')
-    + (pag.length ? '' : '<tr><td colspan="9" class="sub">Nenhuma unidade com esses filtros.</td></tr>') + '</tbody>';
+  const seloTipo = (u: UnidadeLinha) => u.tipo === AC ? '<span class="selo pend editavel">À classificar</span>' : `<b class="editavel">${esc(u.tipo)}</b>`;
+  const seloReg = (u: UnidadeLinha) => !u.naTabela ? '<span class="selo fora editavel">fora da tabela</span>' : u.regional === 'SEM REGIONAL' ? '<span class="selo fora editavel">sem regional</span>' : `<span class="editavel">${esc(u.regional)}</span>`;
+  // As marcações valem só para o que está na lista atual (mudou o filtro, some o que saiu).
+  const naLista = new Set(lista.map((u) => u.cnes));
+  for (const c of estado.marcadas) if (!naLista.has(c)) estado.marcadas.delete(c);
+  const todasPag = pag.length > 0 && pag.every((u) => estado.marcadas.has(u.cnes));
+  $('tabelaUnid').innerHTML = `<thead><tr><th class="marca"><input type="checkbox" id="unMarcarPag" aria-label="Marcar as unidades desta página"${todasPag ? ' checked' : ''}></th><th>Município</th><th>CNES</th><th>Unidade</th><th>Regional</th><th>Tipo</th><th>Fonte</th><th>Equipes</th><th>Profissionais</th><th>Carga</th></tr></thead><tbody>`
+    + pag.map((u) => `<tr data-linha="${esc(u.cnes)}"${estado.marcadas.has(u.cnes) ? ' class="marcada"' : ''}><td class="marca"><input type="checkbox" data-marca="${esc(u.cnes)}" aria-label="Marcar ${esc(u.nome)}"${estado.marcadas.has(u.cnes) ? ' checked' : ''}></td><td>${esc(u.municipio)}</td><td class="num">${esc(u.cnes)}</td><td><button type="button" class="link" data-cnes="${esc(u.cnes)}">${esc(u.naTabela ? u.sigla : u.nome)}</button>${u.naTabela && u.sigla !== u.nome ? `<br><small class="sub">${esc(u.nome)}</small>` : ''}</td><td>${seloReg(u)}</td><td>${seloTipo(u)}</td><td><small>${esc(u.fonte)}${u.confianca && u.confianca !== '—' ? ` · ${esc(u.confianca.toLowerCase())}` : ''}</small></td><td class="num">${u.equipes}${u.equipesPendentes ? ` <span class="selo pend">${u.equipesPendentes} pend.</span>` : ''}</td><td class="num">${fmt(u.profissionais)}</td><td class="num">${fmt(u.ch)}h</td></tr>`).join('')
+    + (pag.length ? '' : '<tr><td colspan="10" class="sub">Nenhuma unidade com esses filtros.</td></tr>') + '</tbody>';
+  desenharLote(lista.length);
   $('unContagem').textContent = lista.length ? `${fmt(estado.paginaUn * POR_PAGINA + 1)}–${fmt(estado.paginaUn * POR_PAGINA + pag.length)} de ${fmt(lista.length)} unidades` : '0 unidades';
   ($('unAnterior') as HTMLButtonElement).disabled = estado.paginaUn === 0;
   ($('unProxima') as HTMLButtonElement).disabled = estado.paginaUn >= paginas - 1;
@@ -519,13 +570,61 @@ $('btnExportarUnid').addEventListener('click', () => {
   worker.postMessage({ tipo: 'exportarUnidades', escopo: estado.escopo, comp: estado.comp, filtro: estado.filtroUn });
 });
 
+// ---------- unidades: classificar várias de uma vez ----------
+$<HTMLSelectElement>('loteTipo').insertAdjacentHTML('beforeend', TIPOS_UNIDADE.map((t) => `<option value="${t}">${t}</option>`).join(''));
+function listaUnFiltrada() { return estado.unids ? filtrarUnidades(estado.unids, estado.filtroUn) : []; }
+function desenharLote(total: number) {
+  const n = estado.marcadas.size;
+  $('unLote').classList.toggle('oculto', !n);
+  $('unDica').classList.toggle('oculto', !!n);
+  $('unLoteQtd').textContent = `${fmt(n)} unidade${n > 1 ? 's' : ''} marcada${n > 1 ? 's' : ''}`;
+  $('loteTodas').textContent = `Marcar todas as ${fmt(total)} da lista`;
+  $('loteTodas').classList.toggle('oculto', n >= total);
+}
+$('tabelaUnid').addEventListener('change', (e) => {
+  const c = e.target as HTMLInputElement;
+  const lista = listaUnFiltrada();
+  if (c.id === 'unMarcarPag') {
+    for (const u of lista.slice(estado.paginaUn * POR_PAGINA, (estado.paginaUn + 1) * POR_PAGINA)) { if (c.checked) estado.marcadas.add(u.cnes); else estado.marcadas.delete(u.cnes); }
+    desenharUnidades(); return;
+  }
+  const cnes = c.dataset.marca; if (!cnes) return;
+  if (c.checked) estado.marcadas.add(cnes); else estado.marcadas.delete(cnes);
+  c.closest('tr')?.classList.toggle('marcada', c.checked);
+  const pag = lista.slice(estado.paginaUn * POR_PAGINA, (estado.paginaUn + 1) * POR_PAGINA);
+  $<HTMLInputElement>('unMarcarPag').checked = pag.every((u) => estado.marcadas.has(u.cnes));
+  desenharLote(lista.length);
+});
+$('loteTodas').addEventListener('click', () => { for (const u of listaUnFiltrada()) estado.marcadas.add(u.cnes); desenharUnidades(); });
+$('loteLimpar').addEventListener('click', () => { estado.marcadas.clear(); desenharUnidades(); });
+$('unLote').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const regional = $<HTMLInputElement>('loteRegional').value, tipo = $<HTMLSelectElement>('loteTipo').value;
+  if (!regional.trim() && !tipo) { avisoRegional('Escolha a regional, o tipo ou os dois antes de aplicar.'); $('cartaoRegional').scrollIntoView({ behavior: 'smooth' }); return; }
+  const marcadas = (estado.unids ?? []).filter((u) => estado.marcadas.has(u.cnes));
+  const r = classificarEmLote(estado.regional, marcadas.map((u) => ({ cnes: u.cnes, nome: u.nome, tipoAtual: u.tipo })), { regional, tipo });
+  const partes = [regional.trim() && `regional ${regional.trim().toUpperCase()}`, tipo && `tipo ${tipo}`].filter(Boolean).join(' e ');
+  salvarRegional(r.lista, `${fmt(marcadas.length)} unidades classificadas em lote`,
+    `${fmt(marcadas.length)} unidade${marcadas.length > 1 ? 's' : ''} com ${partes}${r.novas ? ` (${fmt(r.novas)} entraram na Regional_TAB)` : ''}. Dá para voltar em “Desfazer última alteração”.`);
+  estado.marcadas.clear();
+  $<HTMLInputElement>('loteRegional').value = ''; $<HTMLSelectElement>('loteTipo').value = '';
+  desenharUnidades();
+  $('cartaoRegional').scrollIntoView({ behavior: 'smooth' });
+});
+
 const dlgU = $<HTMLDialogElement>('dlgUnid');
 $<HTMLSelectElement>('rTipo').insertAdjacentHTML('beforeend', TIPOS_UNIDADE.map((t) => `<option value="${t}">${t}</option>`).join(''));
 let unidadeAberta: UnidadeLinha | null = null;
 $('dlgUnidFechar').addEventListener('click', () => dlgU.close());
 $('tabelaUnid').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-cnes]'); if (!b) return;
-  const u = estado.unids?.find((x) => x.cnes === b.dataset.cnes); if (!u) return;
+  const alvo = e.target as HTMLElement;
+  if (alvo.closest('input[type=checkbox]')) return; // marcar não abre a unidade
+  const b = alvo.closest<HTMLElement>('[data-cnes], [data-linha]'); if (!b) return;
+  if (b.tagName === 'TR' && alvo.closest('td.marca')) { const c = b.querySelector<HTMLInputElement>('[data-marca]'); if (c) { c.checked = !c.checked; c.dispatchEvent(new Event('change', { bubbles: true })); } return; }
+  abrirUnidade(b.dataset.cnes ?? b.dataset.linha ?? '');
+});
+function abrirUnidade(cnes: string) {
+  const u = estado.unids?.find((x) => x.cnes === cnes); if (!u) return;
   unidadeAberta = u;
   const reg = estado.regional.find((r) => r.cnes === u.cnes);
   $('dlgUnidTitulo').textContent = u.naTabela ? `${u.sigla} · ${u.nome}` : u.nome;
@@ -534,19 +633,21 @@ $('tabelaUnid').addEventListener('click', (e) => {
   $<HTMLInputElement>('rUnidade').value = reg?.unidade ?? u.nome;
   $<HTMLInputElement>('rSigla').value = reg?.sigla ?? '';
   $<HTMLInputElement>('rRegional').value = reg?.regional ?? '';
-  $<HTMLSelectElement>('rTipo').value = reg?.tipo ?? '';
+  // Unidade nova na tabela: já vem com o tipo que a ferramenta deduziu, para não perder a classificação.
+  $<HTMLSelectElement>('rTipo').value = reg ? reg.tipo ?? '' : TIPOS_UNIDADE.includes(u.tipo) ? u.tipo : '';
   $('rSalvar').textContent = reg ? 'Salvar alterações' : 'Cadastrar na Regional_TAB';
   $('rRemover').classList.toggle('oculto', !reg);
   $('dlgUnidEquipes').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>'; $('dlgUnidCats').innerHTML = '';
   dlgU.showModal();
   worker.postMessage({ tipo: 'unidade', cnes: u.cnes, comp: estado.comp });
-});
+}
 $('formRegional').addEventListener('submit', (e) => {
   e.preventDefault(); if (!unidadeAberta) return;
   const u = limparUnidade({ cnes: unidadeAberta.cnes, unidade: $<HTMLInputElement>('rUnidade').value, sigla: $<HTMLInputElement>('rSigla').value, regional: $<HTMLInputElement>('rRegional').value, tipo: $<HTMLSelectElement>('rTipo').value });
   if (!u) return;
   const existe = estado.regional.some((r) => r.cnes === u.cnes);
-  salvarRegional(existe ? estado.regional.map((r) => (r.cnes === u.cnes ? u : r)) : [...estado.regional, u], existe ? `${u.sigla} alterada` : `${u.sigla} cadastrada`, existe ? `${u.sigla} foi alterada na Regional_TAB.` : `${u.sigla} foi cadastrada na Regional_TAB.`);
+  const nome = u.sigla || u.unidade || u.cnes;
+  salvarRegional(existe ? estado.regional.map((r) => (r.cnes === u.cnes ? u : r)) : [...estado.regional, u], existe ? `${nome} alterada` : `${nome} cadastrada`, existe ? `${nome} foi alterada na Regional_TAB.` : `${nome} foi cadastrada na Regional_TAB.`);
   dlgU.close();
 });
 $('rRemover').addEventListener('click', () => {
@@ -568,7 +669,7 @@ const relatorios = iniciarRelatorios({
   pronto: () => !!estado.pronto,
   escopo: () => estado.escopo,
   comp: () => estado.comp,
-  setEscopo: (e) => { $<HTMLSelectElement>('selEscopo').value = e; estado.escopo = e; pedirTudo(); },
+  setEscopo: (e) => mudarEscopo(e),
   carimbo: () => ({
     'Configuração': `v${CONFIG_PADRAO.versao} (padrão de ${CONFIG_PADRAO.data})`,
     'Regras da GTIR': diagnostico.regras().length ? `${diagnostico.regras().length} regra(s) · ${diagnostico.info()}` : 'nenhuma regra além da configuração padrão',
@@ -586,7 +687,7 @@ const diagnostico = iniciarDiagnostico({
   pronto: () => !!estado.pronto,
   escopo: () => estado.escopo,
   comp: () => estado.comp,
-  nomeEscopo: () => NOMES_ESCOPO[estado.escopo],
+  nomeEscopo,
   irEquipesPendentes: () => { estado.filtro = { situacao: 'À CLASSIFICAR' }; estado.paginaEq = 0; abrir('equipes'); desenharEquipes(); },
   irUnidades: (alerta) => { estado.filtroUn = { alerta }; estado.paginaUn = 0; abrir('unidades'); desenharUnidades(); },
 });
@@ -633,7 +734,11 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'profissional') desenharVinculos(m.vinculos);
   else if (m.tipo === 'unidades' && m.id === estado.pedidoUn) { estado.unids = m.unidades; desenharUnidades(); }
   else if (m.tipo === 'unidade') desenharUnidade(m);
-  else if (m.tipo === 'reprocessado' && m.origem === 'regras') { pedirTudo(); diagnostico.reprocessado(m.ms); if (estado.pagina === 'configuracoes') configuracoes.regrasMudaram(); }
+  else if (m.tipo === 'reprocessado' && m.origem === 'regras') {
+    pedirTudo();
+    if (dlgP.open && profAberto) worker.postMessage({ tipo: 'profissional', cns: profAberto, comp: estado.comp }); // a janela mostra a classificação nova
+    diagnostico.reprocessado(m.ms); if (estado.pagina === 'configuracoes') configuracoes.regrasMudaram();
+  }
   else if (m.tipo === 'reprocessado' && m.origem === 'rede') { pedirTudo(); configuracoes.reprocessado(m.ms); }
   else if (m.tipo === 'reprocessado') { pedirTudo(); avisoRegional(`${$('regAviso').textContent!.replace(' Reprocessando a base…', '')} Base reprocessada em ${(m.ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s.`); }
   else if (m.tipo === 'regionalImportada') {

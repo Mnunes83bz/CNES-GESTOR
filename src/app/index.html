@@ -32,6 +32,7 @@
 <div class="barra-global oculto" id="barraGlobal">
     <div class="controles" id="controlesGlobais">
       <label>Modo de análise<select id="selEscopo"><option value="rede">Rede FMS Niterói</option><option value="alvo_estadual">Vínculos estaduais da rede</option><option value="estadual">Toda a base estadual</option></select></label>
+      <label id="rotMunicipio" class="oculto">Município<select id="selMunicipio"><option value="">Todos os municípios</option></select></label>
       <label>Competência<select id="selComp"></select></label>
     </div>
 </div>
@@ -180,6 +181,15 @@
       <button type="button" class="btn" id="btnExportarUnid" disabled>Exportar XLSX</button>
     </div>
     <section class="cartao">
+      <p class="sub" id="unDica" style="margin:0 0 12px">Clique numa unidade para definir regional, sigla e tipo. Para classificar várias de uma vez, marque as caixas à esquerda.</p>
+      <form class="lote oculto" id="unLote" aria-label="Classificar as unidades marcadas">
+        <span id="unLoteQtd"></span>
+        <label>Regional<input type="text" id="loteRegional" list="listaRegionais" placeholder="Manter como está" autocomplete="off"></label>
+        <label>Tipo de unidade<select id="loteTipo"><option value="">Manter como está</option></select></label>
+        <button type="submit" class="btn" id="loteAplicar">Aplicar às marcadas</button>
+        <button type="button" class="btn fantasma" id="loteTodas"></button>
+        <button type="button" class="btn fantasma" id="loteLimpar">Desmarcar</button>
+      </form>
       <div class="tabela-caixa"><table id="tabelaUnid"></table></div>
       <div class="paginacao"><span class="sub" id="unContagem"></span><span><button type="button" class="btn fantasma" id="unAnterior">Anterior</button> <button type="button" class="btn fantasma" id="unProxima">Próxima</button></span></div>
     </section>
@@ -362,6 +372,7 @@
 <dialog id="dlgProf" aria-labelledby="dlgProfTitulo">
   <div class="dlg-topo"><div><h2 id="dlgProfTitulo"></h2><p class="sub" id="dlgProfSub"></p></div><button type="button" class="btn fantasma" id="dlgProfFechar">Fechar</button></div>
   <div class="alerta oculto" id="dlgProfAlerta"></div>
+  <p class="sub oculto" id="dlgProfNota" style="margin:0 0 10px">Clique no CBO, no vínculo ou no tipo de equipe para classificar. A regra vale pelo código, para todos os registros com ele, e fica na lista do Diagnóstico.</p>
   <div class="tabela-caixa"><table id="dlgProfTabela"></table></div>
 </dialog>
 <dialog id="dlgUnid" aria-labelledby="dlgUnidTitulo">
@@ -369,8 +380,8 @@
   <p id="dlgUnidMotivo" class="sub" style="margin:0 0 14px"></p>
   <form id="formRegional" class="cartao filtros" style="margin-bottom:16px">
     <label>Nome na Regional_TAB<input type="text" id="rUnidade" required></label>
-    <label>Sigla<input type="text" id="rSigla" required></label>
-    <label>Regional<input type="text" id="rRegional" list="listaRegionais" required></label>
+    <label>Sigla<input type="text" id="rSigla" placeholder="Opcional"></label>
+    <label>Regional<input type="text" id="rRegional" list="listaRegionais" placeholder="Escolha ou digite"></label>
     <label>Tipo de unidade<select id="rTipo"><option value="">Automático (pelo nome)</option></select></label>
     <button type="submit" class="btn" id="rSalvar">Salvar na Regional_TAB</button>
     <button type="button" class="btn fantasma oculto" id="rRemover">Remover da tabela</button>

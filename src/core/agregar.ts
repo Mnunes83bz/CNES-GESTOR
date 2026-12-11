@@ -2,6 +2,7 @@
 import { AC, type Config } from '../config/padrao';
 import { FORA_APS, NAO_VINC, motivoPendencia, type Membro } from './equipes';
 import { naRede, type Linha } from './processar';
+import { codigoInicial } from './normalizar';
 
 export type Escopo = 'rede' | 'alvo_estadual' | 'estadual';
 
@@ -106,6 +107,8 @@ export interface EquipeLinha {
   chave: string; comp: string; municipio: string; cnes: string; unidade: string; tipoUnidade: string;
   equipe: string; ine: string; sigla: string; situacao: string; membros: number; ch: number;
   composicao: string; porCategoria: Record<string, number>; motivo: string;
+  /** Código do tipo de equipe no CNES (ex.: 70), para criar uma regra dali mesmo. */
+  codigoTipo: string;
 }
 
 export function listaEquipes(ls: Linha[]): EquipeLinha[] {
@@ -125,6 +128,7 @@ export function listaEquipes(ls: Linha[]): EquipeLinha[] {
       ch: ms.reduce((s, m) => s + m.ch, 0),
       composicao: ORDEM_CATEGORIAS.filter(([c]) => porCategoria[c]).map(([c, r]) => `${porCategoria[c]} ${r}`).join(' · '),
       porCategoria,
+      codigoTipo: (codigoInicial(l.eqRaw) || '').padStart(codigoInicial(l.eqRaw) ? 2 : 0, '0'),
       motivo: l.cheq === AC ? motivoPendencia(l.eq, ms.map((m) => ({ categoria: m.cat, ch: m.ch }))) : '',
     });
   }
