@@ -11,6 +11,7 @@ import { competenciaExibicao } from '../core/normalizar';
 import { ONDE_GUARDA } from './guardar';
 
 declare const CODIGO_WORKER: string;
+declare const ONLINE: boolean;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -32,7 +33,7 @@ interface Pronto {
   restaurado?: boolean;
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico' | 'configuracoes';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico' | 'configuracoes' | 'ajuda';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -75,11 +76,33 @@ function abrir(p: Pagina) {
   $('pagRelatorios').classList.toggle('oculto', p !== 'relatorios');
   $('pagDiagnostico').classList.toggle('oculto', p !== 'diagnostico');
   $('pagConfiguracoes').classList.toggle('oculto', p !== 'configuracoes');
+  $('pagAjuda').classList.toggle('oculto', p !== 'ajuda');
+  if (p === 'ajuda') guiaVisto();
   if (p === 'configuracoes') configuracoes.pedir();
-  $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
+  $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar' || p === 'ajuda');
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll<HTMLButtonElement>('.nav [data-pagina]').forEach((b) => b.addEventListener('click', () => abrir(b.dataset.pagina as Pagina)));
+
+// ---------- como usar (guia) ----------
+// O guia tem partes só da versão online (login, Sair) e só do arquivo único; a classe do body escolhe quais aparecem.
+if (typeof ONLINE !== 'undefined' && ONLINE) document.body.classList.add('em-linha');
+const CHAVE_GUIA = 'cnesGestor.guiaVisto.v1';
+function guiaVisto() {
+  $('avisoGuia').classList.add('oculto');
+  try { localStorage.setItem(CHAVE_GUIA, new Date().toISOString()); } catch { /* sem localStorage: o aviso volta na próxima vez */ }
+}
+try { if (!localStorage.getItem(CHAVE_GUIA)) $('avisoGuia').classList.remove('oculto'); } catch { /* sem localStorage */ }
+$('avisoGuiaAbrir').addEventListener('click', () => abrir('ajuda'));
+$('avisoGuiaFechar').addEventListener('click', guiaVisto);
+$('btnImprimirGuia').addEventListener('click', () => window.print());
+$('pagAjuda').addEventListener('click', (e) => {
+  const alvo = e.target as HTMLElement;
+  const ir = alvo.closest<HTMLElement>('[data-ir]');
+  if (ir) { abrir(ir.dataset.ir as Pagina); return; }
+  const ancora = alvo.closest<HTMLAnchorElement>('a[href^="#guia"]');
+  if (ancora) { e.preventDefault(); document.getElementById(ancora.getAttribute('href')!.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+});
 
 // ---------- importar ----------
 const ETAPAS = [['leitura', 'Leitura do arquivo'], ['deduplicação', 'Deduplicação'], ['classificação', 'Classificação'], ['indicadores', 'Indicadores']];

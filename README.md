@@ -12,6 +12,8 @@ Além do arquivo único, há uma versão com login para a equipe usar a mesma ba
 
 ## Como usar
 
+Para a equipe: o guia rápido fica dentro da ferramenta, no menu **Como usar**, e também em PDF para imprimir: [`docs/Guia_rapido_CNES_Gestor.pdf`](docs/Guia_rapido_CNES_Gestor.pdf).
+
 1. Baixe o arquivo [`dist/CNES_Gestor_2.0.html`](dist/CNES_Gestor_2.0.html) e abra no Chrome ou Edge.
 2. No Elasticnes, exporte o extrato de profissionais da UF RJ em **CSV**.
 3. Arraste o CSV para a tela **Importar e processar**.
