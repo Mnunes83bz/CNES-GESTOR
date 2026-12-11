@@ -15,6 +15,10 @@ const lerToken = () => { try { return localStorage.getItem(CHAVE_TOKEN) || ''; }
 
 interface Usuario { login: string; nome: string; admin: boolean; ativo: boolean; trocarSenha: boolean; criadoEm: string; ultimoAcesso: string | null }
 
+/** Ícone do CNES Gestor nas telas de acesso (o mesmo do menu e da aba do navegador). */
+const ICONE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true"><defs><linearGradient id="gbLogin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a8fb0"/><stop offset="1" stop-color="#176a86"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#gbLogin)"/><g fill="#fff"><circle cx="19" cy="27" r="5.2" opacity=".8"/><path d="M9 46c0-6.4 4.5-10.5 10-10.5 2.6 0 5 .9 6.7 2.5-2.4 2.3-3.7 5-3.9 8z" opacity=".8"/><circle cx="45" cy="27" r="5.2" opacity=".8"/><path d="M55 46c0-6.4-4.5-10.5-10-10.5-2.6 0-5 .9-6.7 2.5 2.4 2.3 3.7 5 3.9 8z" opacity=".8"/><circle cx="32" cy="23" r="7"/><path d="M19.5 50c0-8 5.6-13.5 12.5-13.5S44.5 42 44.5 50z"/></g><circle cx="49" cy="15" r="8.5" fill="#3fb68f" stroke="#176a86" stroke-width="2.5"/><path d="M49 10.8v8.4M44.8 15h8.4" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+const marcaAcesso = (sub: string) => `<div style="display:flex;align-items:center;gap:12px">${ICONE}<div><h1>CNES Gestor</h1><p class="sub" style="margin:2px 0 0">${sub}</p></div></div>`;
+
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 async function api<T = Record<string, unknown>>(caminho: string, metodo = 'GET', corpo?: unknown): Promise<T> {
@@ -36,7 +40,7 @@ const ESTILO = `
 .acesso form{background:#fff;border-radius:16px;padding:28px;width:100%;max-width:380px;display:flex;flex-direction:column;gap:14px}
 .acesso h1{font-size:22px}.acesso label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#4f6575}
 .acesso input,.dlg-equipe input{font:inherit;font-size:15px;padding:10px;border:1px solid #c9d9d4;border-radius:8px;min-height:44px}
-.acesso .erro{color:#a3261b;font-size:13px;min-height:1em;margin:0}
+.acesso .erro{color:#a3261b;font-size:13px;min-height:1em;margin:0}.acesso .erro:empty{display:none}
 .acesso .nota{font-size:12px;color:#4f6575;margin:0;line-height:1.5}
 .conta{display:flex;flex-direction:column;gap:6px;padding:12px 8px 0;border-top:1px solid #2c5370;font-size:12px;color:#a9c3d0}
 .conta b{color:#fff;font-size:13px}.conta .acoes{display:flex;flex-wrap:wrap;gap:6px}
@@ -82,7 +86,7 @@ function telaAcesso(html: string): HTMLFormElement {
 function pedirLogin(): Promise<Usuario> {
   return new Promise((ok) => {
     const f = telaAcesso(`
-      <div><h1>CNES Gestor</h1><p class="sub">GTIR · FMS Niterói · acesso da equipe</p></div>
+      ${marcaAcesso('GTIR · FMS Niterói · acesso da equipe')}
       <label>Usuário<input name="login" autocomplete="username" autocapitalize="none" required></label>
       <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
       <button class="btn" type="submit">Entrar</button>
@@ -429,12 +433,12 @@ async function iniciar() {
   app.style.visibility = 'hidden';
   let usuario: Usuario | null = null;
   try { usuario = (await api<{ usuario: Usuario | null }>('/eu')).usuario; }
-  catch { telaAcesso('<h1>CNES Gestor</h1><p class="sub">Não foi possível falar com o servidor. Confira a internet e recarregue a página.</p>'); return; }
+  catch { telaAcesso(`${marcaAcesso('GTIR · FMS Niterói')}<p class="sub">Não foi possível falar com o servidor. Confira a internet e recarregue a página.</p>`); return; }
   (globalThis as { __cnesCredencial?: { servidor: string; token: string } }).__cnesCredencial = { servidor: BASE, token: lerToken() };
   if (!usuario) { usuario = await pedirLogin(); (globalThis as { __cnesCredencial?: { token: string } }).__cnesCredencial!.token = lerToken(); }
   if (usuario.trocarSenha) { await pedirNovaSenha(true); usuario = { ...usuario, trocarSenha: false }; }
   try { await trazerConfig(); }
-  catch (err) { telaAcesso(`<h1>CNES Gestor</h1><p class="sub">Não foi possível carregar as configurações da equipe: ${esc((err as Error).message)}. Recarregue a página.</p>`); return; }
+  catch (err) { telaAcesso(`${marcaAcesso('GTIR · FMS Niterói')}<p class="sub">Não foi possível carregar as configurações da equipe: ${esc((err as Error).message)}. Recarregue a página.</p>`); return; }
   espelharConfig();
   document.querySelector('.acesso')?.remove();
   montarConta(usuario);

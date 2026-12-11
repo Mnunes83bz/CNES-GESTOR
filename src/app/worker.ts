@@ -6,7 +6,7 @@ import { importarRegional } from '../core/regional';
 import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
-import { gerarXlsx } from '../exportar/xlsx';
+import { definirLogo, gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
 import { aplicarRegras, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
@@ -406,6 +406,7 @@ self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
     if (m.tipo === 'credencial') definirCredencial(m.servidor, m.token);
+    else if (m.tipo === 'logo') definirLogo(m.logo ?? null);
     else if (m.tipo === 'arquivos') {
       const fs = (m.arquivos as File[]).map((a, i): Fonte => ({ nome: a.name, caminho: m.caminhos?.[i] || a.name, tamanho: a.size, bytes: async () => new Uint8Array(await a.arrayBuffer()) }));
       await carregar(fs, m.substituir);

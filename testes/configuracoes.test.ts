@@ -35,7 +35,7 @@ describe('cópia de segurança', () => {
     });
     const chaves = r.itens.map(([k]) => k);
     expect(chaves).toEqual(['cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.modelos.v1', 'cnesGestor.rede.v1']);
-    expect(r.ignorados).toEqual(['Logotipo do PDF']);
+    expect(r.ignorados).toEqual(['Logotipo']);
     expect(JSON.parse(r.itens[0][1]).lista).toHaveLength(1);
     expect(JSON.parse(r.itens[1][1]).regras).toHaveLength(1);
     expect(r.resumo.join(' ')).toContain('1 inválida');
