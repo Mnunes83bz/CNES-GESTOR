@@ -187,3 +187,38 @@ th>.ordenar.ativo{color:#12455a;font-weight:700}
 .selo-mud{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
 .selo-mud.ruim{background:#fbe9e5;color:#8c2a17}.selo-mud.bom{background:#e3f3ec;color:#1f6b4f}.selo-mud.neutro{background:#eef3f1;color:#4f6575}
 .kpi .delta{display:inline;font-size:inherit}
+/* ---------- Como usar (guia) ---------- */
+body:not(.em-linha) .so-online,body.em-linha .so-offline{display:none!important}
+.so-impressao{display:none}
+.guia{max-width:980px}
+.guia p,.guia li,.guia dd{line-height:1.6;font-size:14px}
+.guia h3{margin:18px 0 4px;font-size:15px;color:#13334c}
+.guia-indice ol{margin:10px 0 0;padding-left:22px;columns:2 280px;column-gap:32px}
+.guia-indice li{margin:0;padding:3px 0;break-inside:avoid}
+.guia-parte h2{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.guia-num{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;border-radius:50%;background:#176a86;color:#fff;font-size:14px;font-weight:700}
+.guia-passos{margin:8px 0;padding-left:22px}.guia-passos li{margin:6px 0}
+.guia-dica{background:#e8f4f1;border-left:4px solid #3fb68f;border-radius:8px;padding:10px 14px;margin:12px 0;line-height:1.6}
+.guia-dica.atencao{background:#fff7e6;border-left-color:#e0962a;color:#5c3b00}
+.tecla{display:inline-block;border:1px solid #c9d9d4;border-bottom-width:2px;background:#fff;border-radius:6px;padding:0 7px;font-size:13px;font-weight:600;color:#13334c;white-space:nowrap}
+.guia code{background:#eef4f3;border-radius:4px;padding:1px 5px;font-size:13px}
+.guia-tabela{min-width:0;margin-top:8px}.guia-tabela td{line-height:1.6}.guia-tabela td:first-child{white-space:nowrap;width:1%}
+.guia-duvidas dt{font-weight:700;color:#13334c;margin-top:12px}.guia-duvidas dd{margin:2px 0 0}
+@media print{
+  @page{size:A4;margin:14mm 14mm 16mm}
+  body{background:#fff;font-size:12px}
+  .lateral,.barra-global,#avisoGuia,main>section:not(#pagAjuda),dialog,.nao-imprimir,.aviso-nuvem,.acesso{display:none!important}
+  .app{display:block}main{padding:0}
+  #pagAjuda{display:flex!important;max-width:none;gap:10px!important}
+  .so-impressao{display:flex}
+  .guia-capa{flex-direction:column;gap:2px;border-bottom:2px solid #176a86;padding-bottom:8px}
+  .guia-capa b{font-size:13px;color:#176a86}
+  .guia h1{font-size:22px}
+  .guia-indice{display:none}
+  .guia th{position:static}.guia-tabela thead{display:table-header-group}
+  .cartao{border:0;padding:0 0 4px;break-inside:auto}
+  .guia-parte h2,.guia h3,.guia-dica,.guia-tabela tr,.guia-passos li{break-inside:avoid;break-after:auto}
+  .guia-parte h2{break-after:avoid}
+  .guia p,.guia li,.guia dd,.guia-tabela td{font-size:12px;line-height:1.5}
+  .guia a,.guia .link{color:#173143;text-decoration:none;font-weight:600}
+}
