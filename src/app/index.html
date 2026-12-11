@@ -273,8 +273,8 @@
   </section>
   <div class="linha2">
     <section class="cartao" style="flex:1 1 320px">
-      <h2>Logotipo do PDF</h2>
-      <p class="sub">Aparece no cabeçalho dos relatórios em PDF. PNG, JPG ou SVG, até 400 KB.</p>
+      <h2>Logotipo</h2>
+      <p class="sub">Aparece no cabeçalho dos relatórios em PDF e no topo das planilhas XLSX. PNG, JPG ou SVG, até 400 KB.</p>
       <div id="cfLogo" style="margin-bottom:12px"></div>
       <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn claro" id="cfLogoCarregar">Carregar imagem</button><button type="button" class="btn fantasma oculto" id="cfLogoRemover">Remover</button></div>
       <input type="file" id="cfEntradaLogo" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden>
@@ -344,7 +344,7 @@
       <div class="tabela-caixa" style="max-height:640px;overflow:auto;margin-top:12px"><table id="relTabela" class="cruzada"></table></div>
       <div class="paginacao"><span class="sub" id="relContagem"></span><span><button type="button" class="btn fantasma" id="relAnterior">Anterior</button> <button type="button" class="btn fantasma" id="relProxima">Próxima</button></span></div>
       <p class="sub" id="relQualidade" style="font-size:12px;margin:10px 0 0"></p>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:13px" class="sub">Logotipo no PDF: <span id="relLogoStatus">nenhum</span>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:13px" class="sub">Logotipo no PDF e no XLSX: <span id="relLogoStatus">nenhum</span>
         <button type="button" class="btn fantasma" id="relLogo" style="min-height:36px;padding:6px 12px">Carregar imagem</button>
         <button type="button" class="btn fantasma oculto" id="relLogoRemover" style="min-height:36px;padding:6px 12px">Remover</button>
         <input type="file" id="entradaLogo" accept="image/png,image/jpeg,image/svg+xml" hidden></div>

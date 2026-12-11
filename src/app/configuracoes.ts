@@ -1,4 +1,4 @@
-// Tela Configurações: recorte da rede, tabelas de classificação em uso, logotipo do PDF,
+// Tela Configurações: recorte da rede, tabelas de classificação em uso, logotipo (PDF e XLSX),
 // cópia de segurança de tudo o que fica guardado no navegador e limpeza desses dados.
 import { AC, CONFIG_PADRAO, type Config } from '../config/padrao';
 import { limparUnidade } from '../core/regional';
@@ -34,7 +34,7 @@ const GUARDADOS: [string, string][] = [
   ['cnesGestor.regional.v1', 'Regional_TAB'],
   ['cnesGestor.regras.v1', 'Regras da GTIR'],
   ['cnesGestor.modelos.v1', 'Modelos de relatório'],
-  [CHAVE_LOGO, 'Logotipo do PDF'],
+  [CHAVE_LOGO, 'Logotipo'],
   [CHAVE_REDE, 'Recorte da rede'],
 ];
 const NATUREZAS = ['PÚBLICO', 'PRIVADO', 'SEM FINS LUCRATIVOS'];
@@ -86,7 +86,7 @@ export function lerCopia(json: unknown): { itens: [string, string][]; resumo: st
     } else if (chave === CHAVE_LOGO) {
       if (!logoValido(v)) { ignorados.push(nome); continue; }
       itens.push([chave, v]);
-      resumo.push('logotipo do PDF');
+      resumo.push('logotipo');
     } else if (chave === CHAVE_REDE) {
       const rede = limparRede((v as { rede?: unknown }).rede);
       if (!rede) { ignorados.push(nome); continue; }

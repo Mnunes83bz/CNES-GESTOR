@@ -2,6 +2,7 @@
 // modelos prontos e salvos, exportação XLSX e PDF.
 import { CAMPOS, logoValido, MEDIDAS, medidasDe, modeloValido, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
 import { SETOR } from '../exportar/xlsx';
+import { logoParaXlsx } from './logoXlsx';
 import { noVisualizador, salvarArquivo } from './salvar';
 
 export interface Contexto {
@@ -459,10 +460,15 @@ export function iniciarRelatorios(ctx: Contexto) {
   }
 
   // logotipo
+  let versaoLogo = 0;
   function desenharLogo() {
     let tem = false; try { tem = !!localStorage.getItem(CHAVE_LOGO); } catch { /* sem armazenamento */ }
     $('relLogoStatus').textContent = tem ? 'carregado' : 'nenhum (o PDF mostra um espaço reservado)';
     $('relLogoRemover').classList.toggle('oculto', !tem);
+    // O mesmo logotipo vai para o topo das planilhas XLSX (o worker gera as planilhas e não lê o localStorage).
+    const v = ++versaoLogo;
+    const l = (() => { try { const x = localStorage.getItem(CHAVE_LOGO); return logoValido(x) ? x : ''; } catch { return ''; } })();
+    void logoParaXlsx(l).then((logo) => { if (v === versaoLogo) worker.postMessage({ tipo: 'logo', logo }); });
   }
   $('relLogo').addEventListener('click', () => $<HTMLInputElement>('entradaLogo').click());
   $<HTMLInputElement>('entradaLogo').addEventListener('change', (e) => {
