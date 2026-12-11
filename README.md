@@ -4,13 +4,15 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Evolução (gráficos mês a mês e comparação entre duas competências: quem entrou, quem saiu e equipes que mudaram de situação), Diagnóstico e Configurações.
 
 ## Versão online da equipe
 
 Além do arquivo único, há uma versão com login para a equipe usar a mesma base: a tela em <https://mnunes83bz.github.io/CNES-GESTOR/> (GitHub Pages) e o servidor `servidor/flask_app.py` no PythonAnywhere, onde ficam os dados. Instalação, segurança e limites em [`servidor/LEIAME.md`](servidor/LEIAME.md).
 
 ## Como usar
+
+Para a equipe: o guia rápido fica dentro da ferramenta, no menu **Como usar**, e também em PDF para imprimir: [`docs/Guia_rapido_CNES_Gestor.pdf`](docs/Guia_rapido_CNES_Gestor.pdf).
 
 1. Baixe o arquivo [`dist/CNES_Gestor_2.0.html`](dist/CNES_Gestor_2.0.html) e abra no Chrome ou Edge.
 2. No Elasticnes, exporte o extrato de profissionais da UF RJ em **CSV**.
