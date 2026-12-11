@@ -43,10 +43,23 @@ Se o usuário do PythonAnywhere não for `MarceloNunes`, crie no GitHub a variá
 
 ## Manutenção
 
-- **Todo mês:** aba **Web** → **Run until 1 month from today**. No plano gratuito o site para se ninguém clicar nisso (o PythonAnywhere manda e-mail antes).
+- **Todo mês:** aba **Web** → **Run until 1 month from today**. No plano gratuito o site para se ninguém clicar nisso (o PythonAnywhere manda e-mail antes). Veja “Aviso de renovação” abaixo.
 - **Atualizar a tela:** nada a fazer; cada mudança no `main` é publicada sozinha no GitHub Pages.
 - **Atualizar o servidor** (quando o `flask_app.py` mudar): no console Bash, repita o `wget` do passo 3 e clique em **Reload** na aba Web.
 - **Cópias de segurança:** veja a seção abaixo.
+
+## Aviso de renovação
+
+Para o administrador não esquecer de renovar, a ferramenta mostra na barra lateral **“Site no ar até DD/MM · faltam X dias”** e, a partir de 7 dias do fim, um aviso ao entrar. Os detalhes e o passo a passo ficam em **Equipe → Site no ar**.
+
+De onde vem a data:
+
+- **Com token de API (recomendado, uma vez só):** no PythonAnywhere, **Account → API token → Create a new API token**, e depois **Reload** na aba Web. O PythonAnywhere entrega o token ao site (variável `API_TOKEN`) e o servidor lê a data certa de expiração, conferindo a cada hora. Depois de renovar, a data se atualiza sozinha.
+- **Sem token:** depois de renovar, clique em **Renovei hoje** (no aviso ou na aba Site no ar). A ferramenta conta um mês a partir dessa data. Também dá para informar uma data passada, ou rodar no console `cd ~/mysite && python3 flask_app.py renovei`.
+
+## Histórico de alterações
+
+Toda mudança nas regras da GTIR, na Regional_TAB (inclusive as classificações feitas em Unidades), no recorte da rede, nos modelos de relatório e no logotipo fica guardada com quem fez, quando e o que mudou (por exemplo, “vínculo 0901: INTERMEDIADO → CONTRATO”). O administrador vê a lista em **Equipe → Alterações** e pode **desfazer** qualquer uma: a configuração volta a como estava antes daquela mudança (e as mudanças feitas depois nela também saem; a ferramenta avisa antes). O desfazer também fica registrado e pode ser desfeito. Ficam as últimas 400 alterações dos últimos 180 dias. Quem estiver com a ferramenta aberta vê a mudança ao recarregar a página.
 
 ## Cópias de segurança
 
@@ -60,14 +73,16 @@ O plano gratuito do PythonAnywhere (contas criadas depois de janeiro de 2026) n�
 
 ### Restaurar uma cópia de segurança
 
-1. Se a cópia está no seu computador, envie o arquivo pela aba **Files** para a pasta `~/mysite/backups/` (no comando abaixo, use o nome do arquivo como ele estiver lá).
+1. Se a cópia está no seu computador, envie o arquivo pela aba **Files** para a pasta `~/mysite/backups/`. O arquivo baixado pela tela se chama `cnes-gestor-copia-....sqlite3.gz`; não precisa renomear, use no comando abaixo o nome como ele estiver lá.
 2. Aba **Consoles** → **Bash**:
    ```bash
    cd ~/mysite && ls backups/
    python3 flask_app.py restaurar backups/copia-2026-12-10.sqlite3.gz
    ```
-   Antes de trocar, o servidor guarda uma cópia do estado atual (então dá para desfazer). A lista de extratos continua a de hoje, porque os arquivos dos extratos não mudam.
-3. Aba **Web** → **Reload**. Todos precisam entrar de novo.
+   Antes de trocar, o servidor guarda uma cópia do estado atual (então dá para desfazer: rode o mesmo comando com o arquivo que ele mostrar). A lista de extratos e a data da última renovação continuam as de hoje. Usuários, senhas, configurações, regras e o histórico de alterações voltam a como estavam na cópia.
+3. Aba **Web** → **Reload**. Todos precisam entrar de novo (as sessões abertas caem).
+
+Esse caminho foi testado de ponta a ponta num servidor local em 11/12/2026: fazer a cópia pela tela, baixar, mudar as regras e enviar um extrato, restaurar pelo console e reiniciar. As regras voltaram às da cópia, o extrato enviado depois continuou na base, as sessões antigas deixaram de valer e a restauração apareceu no Histórico de acessos.
 
 Se a conta do PythonAnywhere for perdida: crie a conta e o site de novo (passos 1 a 4 da instalação, sem o `criar-admin`), envie a cópia para `~/mysite/backups/`, rode o `restaurar` e clique em **Reload**. Depois, reimporte os extratos pela tela **Importar**.
 
