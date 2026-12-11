@@ -24,6 +24,7 @@
     <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
     <button type="button" data-pagina="diagnostico"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="contador oculto" id="contadorDiag"></span></button>
     <button type="button" data-pagina="configuracoes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span></button>
+    <button type="button" data-pagina="ajuda"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>Como usar</span></button>
   </nav>
   <div class="rodape-lateral">Os dados ficam só neste navegador.<br>Nada é enviado para servidores.<br>Versão 2.0 · prévia</div>
 </aside>
@@ -36,6 +37,7 @@
       <label>Competência<select id="selComp"></select></label>
     </div>
 </div>
+<div class="alerta oculto" id="avisoGuia" role="status"><span><b>Primeira vez por aqui?</b> O guia “Como usar” explica a ferramenta em 10 minutos.</span><span style="display:flex;gap:8px"><button type="button" class="btn" id="avisoGuiaAbrir">Abrir o guia</button><button type="button" class="btn fantasma" id="avisoGuiaFechar">Agora não</button></span></div>
 <!-- IMPORTAR -->
 <section id="pagImportar" class="oculto" style="display:flex;flex-direction:column;gap:20px">
   <div>
@@ -303,6 +305,162 @@
     <ul class="checagem" id="cfGuardados"></ul>
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button type="button" class="btn fantasma" id="cfApagarBase">Apagar a base guardada</button><button type="button" class="btn fantasma" id="cfPadrao">Voltar tudo ao padrão</button></div>
   </section>
+</section>
+
+<!-- COMO USAR -->
+<section id="pagAjuda" class="oculto guia" style="display:flex;flex-direction:column;gap:20px">
+  <div class="guia-capa so-impressao"><b>CNES Gestor · Guia rápido</b><span>GTIR · Fundação Municipal de Saúde de Niterói</span><span class="so-online">Endereço: <b>tinyurl.com/gestorcnes</b></span></div>
+  <div class="cabecalho">
+    <div><h1>Como usar o CNES Gestor</h1><p class="sub">Guia rápido para a equipe da GTIR. Dá para ler em 10 minutos e voltar aqui sempre que precisar.</p></div>
+    <button type="button" class="btn claro nao-imprimir" id="btnImprimirGuia">Imprimir ou salvar em PDF</button>
+  </div>
+
+  <nav class="cartao guia-indice" aria-label="Partes do guia">
+    <h2>Neste guia</h2>
+    <ol>
+      <li><a href="#guiaEntrar"><span class="so-online">Primeiro acesso e senha</span><span class="so-offline">Abrir a ferramenta</span></a></li>
+      <li><a href="#guiaImportar">Importar os extratos</a></li>
+      <li><a href="#guiaRecorte">Escolher o que ver: modo, município e competência</a></li>
+      <li><a href="#guiaTelas">Para que serve cada tela</a></li>
+      <li><a href="#guiaClassificar">Classificar unidades, vínculos, CBO e equipes</a></li>
+      <li><a href="#guiaOrdenar">Buscar, filtrar e ordenar</a></li>
+      <li><a href="#guiaExportar">Exportar XLSX e PDF</a></li>
+      <li><a href="#guiaCuidados"><span class="so-online">Sair e cuidados com os dados (LGPD)</span><span class="so-offline">Cuidados com os dados (LGPD)</span></a></li>
+      <li><a href="#guiaDuvidas">Dúvidas comuns</a></li>
+    </ol>
+  </nav>
+
+  <section class="cartao guia-parte" id="guiaEntrar">
+   <div class="so-online">
+    <h2><span class="guia-num">1</span>Primeiro acesso e senha</h2>
+    <ol class="guia-passos">
+      <li>Abra <b>tinyurl.com/gestorcnes</b> no Chrome ou no Edge. Salve nos favoritos.</li>
+      <li>Entre com o <b>usuário</b> e a <b>senha provisória</b> que o administrador passou para você.</li>
+      <li>No primeiro acesso a ferramenta pede para você <b>criar a sua senha</b>. Ela precisa ter <b>pelo menos 10 caracteres</b>, com <b>letras maiúsculas, minúsculas e pelo menos um número</b>. Exemplo do formato: <i>Niteroi2026Gtir</i> (não use este).</li>
+      <li>Pronto: o menu à esquerda mostra o seu nome. Ali ficam também <span class="tecla">Trocar senha</span> e <span class="tecla">Sair</span>.</li>
+    </ol>
+    <div class="guia-dica"><b>Esqueceu a senha?</b> Peça ao administrador para redefinir. Ele passa uma nova senha provisória, e você cria a sua no próximo acesso.</div>
+    <div class="guia-dica atencao"><b>Errou a senha várias vezes?</b> Depois de 8 tentativas erradas o acesso fica travado por 15 minutos. Espere ou peça ao administrador para liberar na hora.</div>
+    <p class="sub">Por segurança, o acesso dura 12 horas. Depois disso a ferramenta pede o login de novo.</p>
+   </div>
+   <div class="so-offline">
+    <h2><span class="guia-num">1</span>Abrir a ferramenta</h2>
+    <p>Abra o arquivo <b>CNES_Gestor_2.0.html</b> no Chrome ou no Edge (clique duas vezes). Não precisa instalar nada nem estar na internet. Os dados ficam só neste navegador, neste computador.</p>
+    <div class="guia-dica">A equipe tem também uma versão com login, onde todos veem a mesma base: <b>tinyurl.com/gestorcnes</b>.</div>
+   </div>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaImportar">
+    <h2><span class="guia-num">2</span>Importar os extratos</h2>
+    <ol class="guia-passos">
+      <li>No <a href="https://elasticnes.saude.gov.br/profissionais" target="_blank" rel="noopener">Elasticnes</a>, escolha a <b>UF RJ</b> e a competência, e exporte o extrato de profissionais em <b>CSV</b>.</li>
+      <li>Guarde o arquivo numa pasta por mês, assim: <code>ElaticCNES\2026\OUT26</code>, <code>ElaticCNES\2026\NOV26</code>… O nome do arquivo é sempre o mesmo (<i>CNES - EXTRATO PROFISSIONAIS SUS.csv</i>): <b>não precisa renomear</b>. A competência é lida de dentro do arquivo.</li>
+      <li>Na tela <button type="button" class="link" data-ir="importar">Importar e processar</button>, clique em <span class="tecla">Escolher pasta</span> e escolha a pasta do ano (ex.: <code>2026</code>), ou arraste a pasta para a área tracejada. Dá para importar vários meses de uma vez.</li>
+      <li>Espere a barra de progresso terminar (uns segundos por mês) e confira o cartão <b>Bases carregadas</b>.</li>
+    </ol>
+    <div class="guia-dica">Cada importação <b>se soma</b> às anteriores. Se o mês já estava carregado, o arquivo novo <b>substitui</b> o antigo. Se a tela avisar que o nome da pasta não bate com o mês de dentro do arquivo, confira se o CSV foi salvo na pasta certa.</div>
+    <div class="guia-dica so-online">A base fica <b>no servidor da equipe</b>: basta <b>uma pessoa</b> importar o mês, e todos veem. Combine na equipe quem importa cada competência.</div>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaRecorte">
+    <h2><span class="guia-num">3</span>Escolher o que ver</h2>
+    <p>A barra no alto de todas as telas (menos Importar) decide quais registros entram nos números. Ela vale para todas as telas de uma vez.</p>
+    <table class="guia-tabela">
+      <thead><tr><th>Campo</th><th>O que faz</th></tr></thead>
+      <tbody>
+        <tr><td><b>Modo de análise</b></td><td>
+          <b>Rede FMS Niterói</b>: só as unidades da rede (o recorte definido em Configurações). É o modo do dia a dia.<br>
+          <b>Vínculos estaduais da rede</b>: os profissionais que trabalham na rede, com <b>todos os vínculos deles no estado</b>. Serve para ver a carga total e onde mais eles trabalham.<br>
+          <b>Toda a base estadual</b>: o extrato inteiro do RJ.</td></tr>
+        <tr><td><b>Município</b></td><td>Aparece nos dois modos estaduais. Escolha um município para ver só ele, ou deixe em “Todos os municípios”.</td></tr>
+        <tr><td><b>Competência</b></td><td>O mês que você quer ver, entre os importados.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaTelas">
+    <h2><span class="guia-num">4</span>Para que serve cada tela</h2>
+    <table class="guia-tabela">
+      <thead><tr><th>Tela</th><th>Use para</th></tr></thead>
+      <tbody>
+        <tr><td><button type="button" class="link" data-ir="dashboard">Dashboard</button></td><td>Ver os números principais, as equipes por situação, o que resolver primeiro e a lista de equipes incompletas com o motivo.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="equipes">Equipes</button></td><td>Cada equipe pelo INE, com tipo, situação, membros e carga. Clique no nome da equipe para ver quem está nela e por que está completa ou incompleta.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="unidades">Unidades</button></td><td>As unidades com regional, sigla e tipo. Aqui se mantém a <b>Regional_TAB</b>.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="profissionais">Profissionais</button></td><td>Buscar alguém pelo nome ou pelo CNS (pelo menos 4 dígitos), ver vínculos e carga. Alertas: mais de 60h em equipes da APS, ou mais de 168h somando todos os vínculos.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="relatorios">Relatórios</button></td><td>Montar tabelas cruzadas (ex.: profissionais por regional e categoria). Comece por um <b>modelo pronto</b> e ajuste. Clique num número para ver os registros por trás dele. Em “Competências”, escolha “Todas as importadas” para comparar meses.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="diagnostico">Diagnóstico</button></td><td>Ver o que ainda não tem classificação (vínculos, CBO, tipos de equipe) e as <b>regras da GTIR</b> já criadas.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="configuracoes">Configurações</button></td><td>Recorte da rede, tabelas em uso, logotipo dos relatórios e cópia de segurança das configurações.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaClassificar">
+    <h2><span class="guia-num">5</span>Classificar</h2>
+    <h3>Uma unidade</h3>
+    <ol class="guia-passos">
+      <li>Em <b>Unidades</b>, clique na linha da unidade.</li>
+      <li>Preencha <b>regional</b>, <b>sigla</b> e <b>tipo de unidade</b>, e clique em <span class="tecla">Salvar na Regional_TAB</span>.</li>
+    </ol>
+    <p><b>Várias de uma vez:</b> marque as caixas à esquerda das unidades, escolha a regional e o tipo na barra que aparece e clique em <span class="tecla">Aplicar às marcadas</span>. Errou? Use <span class="tecla">Desfazer última alteração</span>.</p>
+    <h3>Um vínculo, um CBO ou um tipo de equipe</h3>
+    <ol class="guia-passos">
+      <li>Clique no <b>código</b> sublinhado, em Profissionais, em Equipes (dentro da equipe) ou no Diagnóstico.</li>
+      <li>Escolha a classificação e escreva a <b>justificativa</b>: quem decidiu e por quê (ex.: “decisão da GTIR em 10/12/2026”).</li>
+      <li>Confira o quadro <b>O que muda</b>, que mostra o efeito nos números antes de salvar, e clique em <span class="tecla">Salvar regra</span>.</li>
+    </ol>
+    <div class="guia-dica atencao">A regra vale <b>pelo código</b>: para todos os registros com ele, em todas as competências<span class="so-online">, e <b>para toda a equipe</b></span>. Classifique só o que a GTIR já decidiu. Todas as regras ficam listadas no Diagnóstico, com <span class="tecla">Desfazer última alteração</span>.</div>
+    <p class="sub">A <b>situação da equipe</b> (completa, incompleta…) não se muda à mão: ela vem da composição e da carga registradas no CNES.</p>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaOrdenar">
+    <h2><span class="guia-num">6</span>Buscar, filtrar e ordenar</h2>
+    <ul class="guia-passos">
+      <li><b>Buscar</b>: digite no campo Buscar de cada tela (nome, CNES, INE, município…).</li>
+      <li><b>Filtrar</b>: use as caixas de seleção acima da tabela. <span class="tecla">Limpar</span> tira todos os filtros.</li>
+      <li><b>Ordenar</b>: clique no <b>título da coluna</b>. Clique de novo para inverter (A a Z ↔ Z a A, menor ↔ maior). A seta mostra a ordem em uso.</li>
+      <li>As tabelas mostram uma página por vez: use <span class="tecla">Anterior</span> e <span class="tecla">Próxima</span> no rodapé.</li>
+    </ul>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaExportar">
+    <h2><span class="guia-num">7</span>Exportar XLSX e PDF</h2>
+    <ul class="guia-passos">
+      <li><b>XLSX (Excel)</b>: o botão <span class="tecla">Exportar XLSX</span> está em Equipes, Profissionais, Unidades, Relatórios e Diagnóstico. Ele exporta <b>o que está na tela</b>, com o modo, o município, a competência e os filtros escolhidos.</li>
+      <li><b>PDF</b>: em Relatórios, clique em <span class="tecla">PDF</span>. Abre a janela de impressão: em “Destino”, escolha <b>Salvar como PDF</b>.</li>
+      <li>O <b>logotipo</b> do cabeçalho do PDF e do XLSX se escolhe em Configurações.</li>
+    </ul>
+    <div class="guia-dica atencao">A caixa “Incluir a lista de profissionais (nomes e CNS)” põe <b>dados pessoais</b> no arquivo. Marque só quando o relatório precisar dos nomes.</div>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaCuidados">
+    <h2><span class="guia-num">8</span><span class="so-online">Sair e cuidados com os dados (LGPD)</span><span class="so-offline">Cuidados com os dados (LGPD)</span></h2>
+    <p>Os extratos do CNES têm <b>nome e CNS</b> de profissionais. São dados pessoais protegidos pela LGPD.</p>
+    <ul class="guia-passos">
+      <li class="so-online">Ao terminar, clique em <span class="tecla">Sair</span> no menu à esquerda. Isso encerra o acesso e apaga a cópia da base deste navegador.</li>
+      <li class="so-online">Use só em <b>computador de trabalho</b>. Não entre em computador público ou de outra pessoa.</li>
+      <li class="so-online"><b>Não passe a sua senha</b> para ninguém. Cada pessoa tem o seu usuário; peça um ao administrador.</li>
+      <li class="so-offline">A base fica guardada neste navegador. Em computador compartilhado, use <span class="tecla">Limpar a base</span> (tela Importar) ao terminar.</li>
+      <li>Arquivos exportados com nomes e CNS ficam no seu computador: guarde em pasta da rede da FMS e <b>não mande por WhatsApp ou e-mail pessoal</b>. Apague quando não precisar mais.</li>
+      <li>Para mostrar números fora da GTIR, prefira relatórios <b>sem</b> a lista de profissionais.</li>
+    </ul>
+  </section>
+
+  <section class="cartao guia-parte" id="guiaDuvidas">
+    <h2>Dúvidas comuns</h2>
+    <dl class="guia-duvidas">
+      <dt>A tela diz “Nenhuma base processada ainda”.</dt>
+      <dd>Ninguém importou o extrato ainda<span class="so-online"> ou o servidor ainda está carregando: espere alguns segundos e recarregue a página</span>. Veja a parte 2.</dd>
+      <dt>Os números estão diferentes dos de um colega.</dt>
+      <dd>Confira se os dois estão no mesmo <b>modo de análise</b>, <b>município</b> e <b>competência</b>, e sem filtros.</dd>
+      <dt>Aparece “À classificar” em vínculos, equipes ou unidades.</dt>
+      <dd>É um código que ainda não tem regra. Veja no Diagnóstico e leve para a decisão da GTIR antes de classificar.</dd>
+      <dt>Importei o mês errado.</dt>
+      <dd>Importe o arquivo certo do mesmo mês: ele substitui o anterior.</dd>
+      <dt class="so-online">A página diz que não consegue falar com o servidor.</dt>
+      <dd class="so-online">Confira a internet e recarregue. Se continuar, avise o administrador.</dd>
+    </dl>
+  </section>
+  <p class="sub nao-imprimir" style="font-size:12px">Para voltar a este guia, use <b>Como usar</b> no menu à esquerda.</p>
 </section>
 
 <!-- RELATÓRIOS -->
