@@ -4,6 +4,7 @@ import { AC, CONFIG_PADRAO, type Config } from '../config/padrao';
 import { limparUnidade } from '../core/regional';
 import { logoValido, modeloValido } from '../core/relatorio';
 import { salvarArquivo } from './salvar';
+import { limparPadroes } from '../core/redistribuicao';
 import { aplicarRegras, CATEGORIAS, importarRegras, NOME_TIPO_REGRA, type Regra, type TipoRegra } from '../core/regras';
 
 export interface Contexto {
@@ -36,6 +37,7 @@ const GUARDADOS: [string, string][] = [
   ['cnesGestor.modelos.v1', 'Modelos de relatório'],
   [CHAVE_LOGO, 'Logotipo'],
   [CHAVE_REDE, 'Recorte da rede'],
+  ['cnesGestor.padroes.v1', 'Padrão da rede (Redistribuição)'],
 ];
 const NATUREZAS = ['PÚBLICO', 'PRIVADO', 'SEM FINS LUCRATIVOS'];
 const ROTULO_CAT: Record<string, string> = Object.fromEntries(CATEGORIAS);
@@ -92,6 +94,11 @@ export function lerCopia(json: unknown): { itens: [string, string][]; resumo: st
       if (!rede) { ignorados.push(nome); continue; }
       itens.push([chave, JSON.stringify({ rede, salvoEm: new Date().toISOString(), motivo: 'Restaurado da cópia de segurança' })]);
       resumo.push(`recorte da rede (${rede.municipio}, ${rede.natureza.toLowerCase()}, gestão ${rede.gestao.toLowerCase()})`);
+    } else if (chave === 'cnesGestor.padroes.v1') {
+      const p = limparPadroes((v as { padroes?: unknown }).padroes);
+      if (!p) { ignorados.push(nome); continue; }
+      itens.push([chave, JSON.stringify({ padroes: p, salvoEm: new Date().toISOString(), motivo: 'Restaurado da cópia de segurança' })]);
+      resumo.push(`padrão da rede (${p.itens.length} tipo(s) de equipe, ${p.validado ? 'validado' : 'a validar'})`);
     }
   }
   return { itens, resumo, ignorados };

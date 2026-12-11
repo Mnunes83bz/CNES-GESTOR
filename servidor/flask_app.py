@@ -52,7 +52,10 @@ TETO_DESCOMPACTADO = int(os.environ.get('CNES_TETO_EXTRATO_MB', '400')) * 1024 *
 CHAVES_CONFIG = {
     'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
     'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
+    'cnesGestor.padroes.v1', 'cnesGestor.padroes.backup.v1',
 }
+# Configurações que só um administrador muda (o padrão da rede é a régua oficial da GTIR para toda a equipe).
+CHAVES_SO_ADMIN = {'cnesGestor.padroes.v1', 'cnesGestor.padroes.backup.v1'}
 RE_LOGIN = re.compile(r'^[a-z0-9._-]{3,40}$')
 # Logotipo e modelos de relatório viram HTML no navegador de toda a equipe: o servidor só aceita
 # o formato esperado (a interface valida de novo ao ler).
@@ -65,6 +68,23 @@ def _ids(v) -> bool:
 
 
 def config_valida(chave: str, valor: str) -> bool:
+    if chave in ('cnesGestor.padroes.v1', 'cnesGestor.padroes.backup.v1'):
+        # {padroes: {itens: [{situacao, categorias: {CAT: n}, chMin?, chMax?}], validado}, salvoEm, motivo}
+        try:
+            p = json.loads(valor).get('padroes')
+            itens = p['itens']
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return False
+        if not isinstance(itens, list) or len(itens) > 60 or not isinstance(p.get('validado'), bool):
+            return False
+        for i in itens:
+            if not isinstance(i, dict) or not isinstance(i.get('situacao'), str) or not isinstance(i.get('categorias'), dict):
+                return False
+            if not all(isinstance(k, str) and k in CATEGORIAS and isinstance(n, int) and 0 <= n <= 99 for k, n in i['categorias'].items()):
+                return False
+            if any(k in i and not (isinstance(i[k], int) and 0 <= i[k] <= 5000) for k in ('chMin', 'chMax')):
+                return False
+        return True
     if chave == 'cnesGestor.logo.v1':
         return len(valor) <= 600_000 and RE_LOGO.fullmatch(valor) is not None
     if chave == 'cnesGestor.modelos.v1':
@@ -561,6 +581,8 @@ def ler_config():
 def gravar_config(chave: str):
     if chave not in CHAVES_CONFIG:
         abort(404)
+    if chave in CHAVES_SO_ADMIN and not g.usuario['admin']:
+        return jsonify(erro='Só um administrador pode mudar o padrão da rede.'), 403
     d = request.get_json(silent=True) or {}
     valor = d.get('valor')
     if valor is not None and (not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024 or not config_valida(chave, valor)):
@@ -601,7 +623,7 @@ def salvar_config(chave: str, valor: str | None, desfaz: int | None = None) -> i
 CHAVES_HISTORICO = {
     'cnesGestor.regras.v1': 'Regras da GTIR', 'cnesGestor.regional.v1': 'Regional_TAB',
     'cnesGestor.rede.v1': 'Recorte da rede', 'cnesGestor.modelos.v1': 'Modelos de relatório',
-    'cnesGestor.logo.v1': 'Logotipo',
+    'cnesGestor.logo.v1': 'Logotipo', 'cnesGestor.padroes.v1': 'Padrão da rede',
 }
 HISTORICO_DIAS, HISTORICO_MAX = 180, 400
 NOME_TIPO = {'vinculo': 'vínculo', 'cbo': 'CBO', 'equipe': 'tipo de equipe'}
@@ -681,6 +703,20 @@ def _resumir(chave: str, antes: str | None, depois: str | None) -> str:
         nd = [m.get('nome') for m in (d or []) if isinstance(m, dict)]
         itens = [f'novo modelo “{n}”' for n in nd if n not in na] + [f'apagou o modelo “{n}”' for n in na if n not in nd]
         return _juntar(itens) or 'alterou um modelo'
+    if chave == 'cnesGestor.padroes.v1':
+        def mapa(x):
+            return {i.get('situacao'): i for i in (((x or {}).get('padroes') or {}).get('itens') or []) if isinstance(i, dict)}
+        def desc(i):
+            cs = ', '.join(f"{n} {CATEGORIAS.get(c, c).lower()}" for c, n in (i.get('categorias') or {}).items())
+            ch = ' · '.join(x for x in (f"mín. {i['chMin']}h" if i.get('chMin') else '', f"máx. {i['chMax']}h" if i.get('chMax') else '') if x)
+            return cs + (f' ({ch})' if ch else '')
+        ma, md = mapa(a), mapa(d)
+        itens = [f'{s}: {desc(i)}' for s, i in md.items() if s not in ma or desc(ma[s]) != desc(i)]
+        itens += [f'tirou {s}' for s in ma if s not in md]
+        va, vd = bool(((a or {}).get('padroes') or {}).get('validado')), bool(((d or {}).get('padroes') or {}).get('validado'))
+        if va != vd:
+            itens.append('marcou como validado pela GTIR' if vd else 'voltou a “a validar”')
+        return _juntar(itens)
     return ''
 
 

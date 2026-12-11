@@ -7,6 +7,7 @@ import { iniciarRelatorios } from './relatorios';
 import { iniciarDiagnostico } from './diagnostico';
 import { iniciarConfiguracoes } from './configuracoes';
 import { iniciarEvolucao } from './evolucao';
+import { iniciarRedistribuicao } from './redistribuicao';
 import { salvarArquivo } from './salvar';
 import { competenciaExibicao } from '../core/normalizar';
 import { ONDE_GUARDA } from './guardar';
@@ -35,7 +36,7 @@ interface Pronto {
   excluido?: { caminho: string; competencias: string[] };
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'evolucao' | 'diagnostico' | 'configuracoes' | 'ajuda';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'evolucao' | 'redistribuicao' | 'diagnostico' | 'configuracoes' | 'ajuda';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -112,6 +113,8 @@ function abrir(p: Pagina) {
   // A Evolução tem as próprias competências (De / Para); a do alto não vale ali.
   $('rotComp').classList.toggle('oculto', p === 'evolucao');
   evolucao.mostrar(p === 'evolucao');
+  $('pagRedistribuicao').classList.toggle('oculto', p !== 'redistribuicao');
+  redistribuicao.mostrar(p === 'redistribuicao');
   $('pagConfiguracoes').classList.toggle('oculto', p !== 'configuracoes');
   $('pagAjuda').classList.toggle('oculto', p !== 'ajuda');
   if (document.body.classList.contains('gaveta')) abrirMenu(false);
@@ -498,6 +501,7 @@ function baixar(nome: string, bytes: Uint8Array, tipo = 'application/vnd.openxml
   for (const id of ['btnExportarEquipes', 'btnExportarProf', 'btnExportarUnid']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
   diagnostico.arquivoPronto();
   evolucao.arquivoPronto();
+  redistribuicao.arquivoPronto();
 }
 
 // ---------- profissionais ----------
@@ -639,7 +643,7 @@ function pedirUnidades() {
   estado.marcadas.clear();
   worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
 }
-function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); evolucao.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
+function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); evolucao.pedir(); redistribuicao.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
 
 /** Valor de cada coluna da tabela de unidades para ordenar (o que aparece na tela). */
 const valorUnidade = (u: UnidadeLinha, k: string): unknown => k === 'unidade' ? (u.naTabela ? u.sigla : u.nome) : k === 'regional' ? (u.naTabela ? u.regional : '') : (u as unknown as Record<string, unknown>)[k];
@@ -792,16 +796,20 @@ const relatorios = iniciarRelatorios({
   escopo: () => estado.escopo,
   comp: () => estado.comp,
   setEscopo: (e) => mudarEscopo(e),
-  carimbo: () => ({
+  carimbo: () => relatoriosCarimbo(),
+  temVariasComps: () => (estado.pronto?.competencias.length ?? 0) > 1,
+});
+
+function relatoriosCarimbo(): Record<string, string> {
+  return {
     'Configuração': `v${CONFIG_PADRAO.versao} (padrão de ${CONFIG_PADRAO.data})`,
     'Regras da GTIR': diagnostico.regras().length ? `${diagnostico.regras().length} regra(s) · ${diagnostico.info()}` : 'nenhuma regra além da configuração padrão',
     'Regional_TAB': `${estado.regional.length} unidades · ${estado.regionalInfo}`,
     'Recorte da rede': configuracoes.redeInfo(),
     'Gerado em': new Date().toLocaleString('pt-BR'),
     'Ferramenta': 'CNES Gestor 2.0',
-  }),
-  temVariasComps: () => (estado.pronto?.competencias.length ?? 0) > 1,
-});
+  };
+}
 
 // ---------- diagnóstico ----------
 const diagnostico = iniciarDiagnostico({
@@ -823,6 +831,24 @@ const evolucao = iniciarEvolucao({
   nomeEscopo,
 });
 
+// ---------- redistribuição ----------
+const redistribuicao = iniciarRedistribuicao({
+  worker, esc, fmt,
+  pronto: () => !!estado.pronto,
+  escopo: () => estado.escopo,
+  comp: () => estado.comp,
+  nomeEscopo,
+  abrirEquipe: (chave, titulo, sub) => {
+    $('dlgTitulo').textContent = titulo; $('dlgSub').textContent = sub;
+    $('dlgMotivo').classList.add('oculto');
+    $('dlgTabela').innerHTML = '<tbody><tr><td class="sub">Carregando…</td></tr></tbody>';
+    dlg.showModal();
+    worker.postMessage({ tipo: 'equipe', chave });
+  },
+  irConfiguracoes: () => abrir('configuracoes'),
+  carimbo: () => relatoriosCarimbo(),
+});
+
 // ---------- configurações ----------
 const configuracoes = iniciarConfiguracoes({
   worker, esc, fmt,
@@ -838,7 +864,7 @@ const configuracoes = iniciarConfiguracoes({
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
-  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m) || configuracoes.onMensagem(m) || evolucao.onMensagem(m)) return;
+  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m) || configuracoes.onMensagem(m) || evolucao.onMensagem(m) || redistribuicao.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
   else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
   else if (m.tipo === 'pronto') {
