@@ -63,6 +63,37 @@ const estado = {
   baseGuardada: '',
 };
 
+/** Totais da competência anterior, para a variação nos números do Dashboard. */
+interface Anterior { comp: string; profissionais: number; unidades: number; equipesAvaliadas: number; equipesPendentes: number; vinculosPendentes: number }
+const ICONE_KPI = {
+  prof: '<path d="M16 19c0-2.8-2.2-5-5-5s-5 2.2-5 5M11 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M18 8v6M15 11h6"/>',
+  unid: '<path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/>',
+  equipes: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.5c3 0 6 2 6 5"/>',
+  pend: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/>',
+  vinc: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+};
+/** Selo "▲ 14 vs 09/2026": verde quando melhora, vermelho quando piora (para pendências, subir é piorar). */
+function variacao(d: number, ruimSobe: boolean, comp: string): string {
+  const mes = competenciaExibicao(comp);
+  if (!d) return `<span class="var">= igual a ${mes}</span>`;
+  const cls = (d > 0) !== ruimSobe ? 'sobe' : 'desce';
+  const leitura = `${d > 0 ? 'mais' : 'menos'} ${fmt(Math.abs(d))} que em ${mes}`;
+  return `<span class="var ${cls}" title="${leitura}"><span aria-hidden="true">${d > 0 ? '▲' : '▼'} ${fmt(Math.abs(d))} vs ${mes}</span><span class="so-leitor">${leitura}</span></span>`;
+}
+
+// ---------- menu do celular (☰) ----------
+const menuCel = window.matchMedia('(max-width:700px)');
+function abrirMenu(sim: boolean) {
+  document.body.classList.toggle('gaveta', sim);
+  $('btnMenu').setAttribute('aria-expanded', String(sim));
+  if (sim) document.querySelector<HTMLElement>('.nav [aria-current=page]')?.focus() ?? document.querySelector<HTMLElement>('.nav button')?.focus();
+}
+$('btnMenu').addEventListener('click', () => abrirMenu(!document.body.classList.contains('gaveta')));
+$('gavetaFundo').addEventListener('click', () => { abrirMenu(false); $('btnMenu').focus(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('gaveta')) { abrirMenu(false); $('btnMenu').focus(); } });
+menuCel.addEventListener('change', () => abrirMenu(false));
+$('btnAvisoPendencias').addEventListener('click', () => { const c = $('cartaoPendencias'); c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.focus({ preventScroll: true }); });
+
 // ---------- navegação ----------
 function abrir(p: Pagina) {
   estado.pagina = p;
@@ -82,6 +113,7 @@ function abrir(p: Pagina) {
   evolucao.mostrar(p === 'evolucao');
   $('pagConfiguracoes').classList.toggle('oculto', p !== 'configuracoes');
   $('pagAjuda').classList.toggle('oculto', p !== 'ajuda');
+  if (document.body.classList.contains('gaveta')) abrirMenu(false);
   if (p === 'ajuda') guiaVisto();
   if (p === 'configuracoes') configuracoes.pedir();
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar' || p === 'ajuda');
@@ -256,10 +288,12 @@ function pedirPainel() {
   if (!estado.pronto) return;
   estado.pedido++;
   $('dashCarregando').classList.remove('oculto');
-  worker.postMessage({ tipo: 'painel', id: estado.pedido, escopo: estado.escopo, comp: estado.comp });
+  // A competência imediatamente anterior que estiver carregada (as competências vêm da mais recente para a mais antiga).
+  const anterior = (estado.pronto.competencias ?? []).find((c) => c < estado.comp) ?? '';
+  worker.postMessage({ tipo: 'painel', id: estado.pedido, escopo: estado.escopo, comp: estado.comp, anterior });
 }
 
-function desenharPainel(p: Painel, ms: number) {
+function desenharPainel(p: Painel, ms: number, ant: Anterior | null) {
   if (!estado.pronto) return; // resposta atrasada de uma base que já foi substituída
   $('dashCarregando').classList.add('oculto');
   $('dashVazio').classList.add('oculto');
@@ -272,13 +306,15 @@ function desenharPainel(p: Painel, ms: number) {
   $('alerta').classList.toggle('oculto', !tipos);
   $('alertaTexto').innerHTML = `<b>${tipos} tipo${tipos > 1 ? 's' : ''} de pendência</b> ${tipos > 1 ? 'afetam' : 'afeta'} os números desta competência. Resolva antes de exportar relatórios oficiais.`;
 
-  $('kpis').innerHTML = [
-    ['Profissionais (CNS)', fmt(p.profissionais), `${fmt(p.registros)} vínculos`, ''],
-    ['Unidades', fmt(p.unidades), estado.escopo !== 'rede' ? `${fmt(p.municipios)} municípios` : p.cnesForaTabela ? `${fmt(p.cnesForaTabela)} fora da Regional_TAB` : 'todas na Regional_TAB', ''],
-    ['Equipes da APS (por INE)', fmt(p.equipesAvaliadas), `${fmt(p.equipesClassificadas)} classificadas · ${pct(p.equipesClassificadas, p.equipesAvaliadas)}`, ''],
-    ['Equipes à classificar', fmt(p.equipesPendentes), `${pct(p.equipesPendentes, p.equipesAvaliadas)} das equipes da APS`, 'destaque'],
-    ['Vínculos à classificar', fmt(p.vinculosPendentes), `${pct(p.vinculosPendentes, p.registros)} dos registros`, ''],
-  ].map(([t, v, s, c]) => `<div class="kpi ${c}"><span>${t}</span><b>${v}</b><small>${esc(s)}</small></div>`).join('');
+  // [título, valor, detalhe, classe, ícone, campo da competência anterior, subir é ruim?]
+  const kpis: [string, number, string, string, string, keyof Omit<Anterior, 'comp'>, boolean][] = [
+    ['Profissionais (CNS)', p.profissionais, `${fmt(p.registros)} vínculos`, '', ICONE_KPI.prof, 'profissionais', false],
+    ['Unidades', p.unidades, estado.escopo !== 'rede' ? `${fmt(p.municipios)} municípios` : p.cnesForaTabela ? `${fmt(p.cnesForaTabela)} fora da Regional_TAB` : 'todas na Regional_TAB', '', ICONE_KPI.unid, 'unidades', false],
+    ['Equipes da APS (por INE)', p.equipesAvaliadas, `${fmt(p.equipesClassificadas)} classificadas · ${pct(p.equipesClassificadas, p.equipesAvaliadas)}`, '', ICONE_KPI.equipes, 'equipesAvaliadas', false],
+    ['Equipes à classificar', p.equipesPendentes, `${pct(p.equipesPendentes, p.equipesAvaliadas)} das equipes da APS`, 'destaque', ICONE_KPI.pend, 'equipesPendentes', true],
+    ['Vínculos à classificar', p.vinculosPendentes, `${pct(p.vinculosPendentes, p.registros)} dos registros`, '', ICONE_KPI.vinc, 'vinculosPendentes', true],
+  ];
+  $('kpis').innerHTML = kpis.map(([t, v, s, c, ic, campo, ruimSobe]) => `<div class="kpi ${c}"><i class="ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ic}</svg></i><span>${t}</span><b>${fmt(v)}</b><small>${esc(s)}</small>${ant ? variacao(v - ant[campo], ruimSobe, ant.comp) : ''}</div>`).join('');
 
   const max = Math.max(1, ...p.porSituacao.map((x) => x[1]));
   $('barras').innerHTML = p.porSituacao.slice(0, 12).map(([k, v]) => `<div class="barra ${k === 'À CLASSIFICAR' ? 'pend' : ''}"><span>${esc(k)}</span><div class="trilho"><div class="preench" style="width:${((v / max) * 100).toFixed(1)}%"></div></div><b>${fmt(v)}</b></div>`).join('') || '<p class="sub">Nenhuma equipe neste recorte.</p>';
@@ -286,7 +322,7 @@ function desenharPainel(p: Painel, ms: number) {
   const motivos = p.motivosIncompletas.slice(0, 2).map(([m, n]) => `${fmt(n)} ${m.toLowerCase()}`).join(' · ');
   const itens: string[] = [];
   if (p.equipesPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.equipesPendentes)} equipes incompletas</b><small>${esc(motivos)}</small></div><button type="button" class="link" data-ir-equipes>Ver equipes</button></div>`);
-  if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} códigos de vínculo diferentes</small></div><button type="button" class="link" data-ir-diag>Resolver no Diagnóstico</button></div>`);
+  if (p.vinculosPendentes) itens.push(`<div class="pendencia"><div><b>${fmt(p.vinculosPendentes)} vínculos sem classificação</b><small>${fmt(p.vinculosPendentesTextos)} ${p.vinculosPendentesTextos === 1 ? 'código de vínculo' : 'códigos de vínculo diferentes'}</small></div><button type="button" class="link" data-ir-diag>Resolver no Diagnóstico</button></div>`);
   if (p.excessoCarga) itens.push(`<div class="pendencia"><div><b>${fmt(p.excessoCarga)} possíveis excessos de carga</b><small>acima de 60h em equipes da APS</small></div><button type="button" class="link" data-ir-prof>Conferir</button></div>`);
   $('pendencias').innerHTML = itens.join('') || '<p class="ok">Nenhuma pendência neste recorte.</p>';
 
@@ -804,7 +840,7 @@ worker.onmessage = (e: MessageEvent) => {
       ? `Não foi possível guardar a base ${ONDE_GUARDA} (${m.erro}). Ela vale até fechar a página.`
       : `Guardada ${ONDE_GUARDA}: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
   }
-  else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms);
+  else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms, m.anterior ?? null);
   else if (m.tipo === 'equipes' && m.id === estado.pedidoEq) { estado.equipes = m.equipes; desenharEquipes(); }
   else if (m.tipo === 'equipe') desenharMembros(m.membros);
   else if (m.tipo === 'profissionais' && m.id === estado.pedidoPr) { estado.profs = m.profissionais; desenharProfs(); }
