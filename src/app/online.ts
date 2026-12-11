@@ -201,6 +201,8 @@ function montarConta(u: Usuario) {
   const rodape = document.querySelector('.rodape-lateral');
   const div = document.createElement('div');
   div.className = 'conta';
+  // Só administradores importam e excluem bases (o servidor confere de novo): a tela esconde os botões dos demais.
+  document.body.classList.toggle('admin', u.admin);
   const iniciais = u.nome.trim().split(/\s+/).filter(Boolean).map((p) => p[0]).filter((_, i, a) => i === 0 || i === a.length - 1).join('').toUpperCase() || '?';
   div.innerHTML = `<div class="quem"><span class="avatar" aria-hidden="true">${esc(iniciais)}</span><div><span>Conectado como</span><b>${esc(u.nome)}</b></div></div>${u.admin ? '<button type="button" class="site" data-site hidden></button>' : ''}<div class="acoes">
     ${u.admin ? '<button type="button" data-equipe>Equipe</button>' : ''}

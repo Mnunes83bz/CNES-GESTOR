@@ -4,7 +4,7 @@ import { situacaoEquipe, type Membro } from './equipes';
 import { chaveCnes, competencia, digitos, norm, numero, separarCbo, vazio } from './normalizar';
 
 /** Sinônimos de colunas aceitos (o primeiro encontrado vence). */
-const COLUNAS: Record<string, string[]> = {
+export const COLUNAS: Record<string, string[]> = {
   cnes: ['cnes'], nome: ['nome_fantasia', 'nome_fantaia'], municipio: ['municipio'],
   natJur: ['natureza_juridica', 'natureza juridica'], gestao: ['gestao', 'tipo_gestao'],
   atendeSus: ['profissional_atende_sus', 'atende_sus'], tipoOficial: ['tipo_unidade', 'tipo_estabelecimento'],

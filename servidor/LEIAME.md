@@ -20,7 +20,8 @@ O repositório pode ser público porque só tem código. Nomes, CNS e extratos f
 - **Sair** encerra a sessão no servidor (uma cópia do token deixa de valer) e apaga a cópia da base e as configurações guardadas naquele navegador.
 - Extratos que passem de 200 MB descompactados são recusados (o maior extrato real tem 53 MB). Para mudar o teto, defina a variável `CNES_TETO_EXTRATO_MB`.
 - Registro de acessos (entradas, envios, downloads, alterações) dos últimos 180 dias, em `/api/registro`, só para administradores.
-- Só um administrador apaga a base inteira. Qualquer um da equipe pode importar uma competência nova ou substituir uma existente.
+- A base é uma só para toda a equipe. Só administradores importam, substituem ou excluem extratos; os demais usuários veem a base que os administradores enviaram (a tela de importar mostra só a lista, sem botões).
+- O navegador envia o extrato enxuto: só as colunas que a ferramenta usa, compactado. O teto é de 400 MB descompactado por extrato (variável `CNES_TETO_EXTRATO_MB`).
 
 ## Limite de espaço
 

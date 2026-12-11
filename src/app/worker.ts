@@ -8,6 +8,7 @@ import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, list
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { definirLogo, gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
+import { csvEnxuto } from '../core/enxugar';
 import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
 import { abasComparacao, abasEvolucao, compararCompetencias, serieEvolucao, type FiltroEvolucao } from '../core/evolucao';
 import { aplicarRegras, cboRevisado, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
@@ -187,7 +188,9 @@ async function guardarBase(novos: Lido[]) {
     const gravar: ExtratoGuardado[] = [];
     for (const f of novos) {
       if (!f.bruto) continue;
-      f.guardado = { id: f.id, nome: f.nome, caminho: f.caminho, competencias: f.competencias, bytes: compactar(f.bruto), tamanhoOriginal: f.bruto.length, importadoEm: new Date().toISOString() };
+      // Guarda o extrato enxuto (só as colunas usadas): um recorte grande do Elasticnes cabe no servidor.
+      const enxuto = csvEnxuto(f.cab, f.linhas);
+      f.guardado = { id: f.id, nome: f.nome, caminho: f.caminho, competencias: f.competencias, bytes: compactar(enxuto), tamanhoOriginal: enxuto.length, importadoEm: new Date().toISOString() };
       gravar.push(f.guardado);
       f.bruto = undefined;
     }

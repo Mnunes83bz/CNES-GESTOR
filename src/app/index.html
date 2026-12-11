@@ -57,7 +57,8 @@
   <div class="erro oculto" id="erroImportar" role="alert"></div>
   <div class="linha2">
     <div style="flex:3 1 480px;display:flex;flex-direction:column;gap:16px;min-width:0">
-      <div class="soltar" id="zonaSoltar">
+      <div class="leitor so-comum" id="avisoLeitor" role="note"><b>A base é carregada pelos administradores</b>Você vê a mesma base que toda a equipe: a última que um administrador enviou ao servidor. Para incluir ou trocar uma competência, peça a um administrador.</div>
+      <div class="soltar so-admin" id="zonaSoltar">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#176a86" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
         <b style="font-size:16px;color:#13334c">Arraste os arquivos ou a pasta aqui</b>
         <span class="sub" style="margin:0">.csv do Elasticnes · vários meses de uma vez · uma pasta com subpastas por competência (ex.: 2026\SET26, 2026\OUT26)</span>
@@ -73,10 +74,10 @@
       </div>
       <div class="cartao oculto" id="cartaoBases">
         <h2>Bases carregadas</h2>
-        <p class="sub" style="margin:4px 0 10px">Cada importação se soma à base. Se a competência já estiver carregada, o arquivo novo a substitui. Para tirar um arquivo só, use “Excluir” ao lado dele.</p>
+        <p class="sub" style="margin:4px 0 10px">Cada importação se soma à base. Se a competência já estiver carregada, o arquivo novo a substitui.<span class="so-admin"> Para tirar um arquivo só, use “Excluir” ao lado dele.</span></p>
         <div id="listaBases"></div>
         <p class="sub" id="statusGuardado" role="status" style="margin:10px 0 0;font-size:12px"></p>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button type="button" class="btn oculto" id="btnIrDashboard">Ver o Dashboard</button><button type="button" class="btn fantasma oculto" id="btnLimparBase">Limpar a base</button></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px"><button type="button" class="btn oculto" id="btnIrDashboard">Ver o Dashboard</button><button type="button" class="btn fantasma oculto so-admin" id="btnLimparBase">Limpar a base</button></div>
       </div>
     </div>
     <div style="flex:2 1 300px;display:flex;flex-direction:column;gap:16px;min-width:0">
@@ -415,7 +416,7 @@
       <li>Espere a barra de progresso terminar (uns segundos por mês) e confira o cartão <b>Bases carregadas</b>.</li>
     </ol>
     <div class="guia-dica">Cada importação <b>se soma</b> às anteriores. Se o mês já estava carregado, o arquivo novo <b>substitui</b> o antigo. Para tirar <b>um arquivo só</b> (por exemplo, um recorte de teste), clique em <span class="tecla">Excluir</span> ao lado dele em <b>Bases carregadas</b>: os outros meses continuam. Se a tela avisar que o nome da pasta não bate com o mês de dentro do arquivo, confira se o CSV foi salvo na pasta certa.</div>
-    <div class="guia-dica so-online">A base fica <b>no servidor da equipe</b>: basta <b>uma pessoa</b> importar o mês, e todos veem. Combine na equipe quem importa cada competência.</div>
+    <div class="guia-dica so-online">A base fica <b>no servidor da equipe</b> e é <b>uma só</b> para todos. <b>Só administradores</b> importam, substituem ou excluem meses; os demais usuários abrem a ferramenta e já veem a última base enviada. A tela Importar deles mostra só a lista de bases, sem botões.</div>
   </section>
 
   <section class="cartao guia-parte" id="guiaRecorte">
