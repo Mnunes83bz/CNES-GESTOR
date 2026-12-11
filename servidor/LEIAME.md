@@ -46,7 +46,30 @@ Se o usuário do PythonAnywhere não for `MarceloNunes`, crie no GitHub a variá
 - **Todo mês:** aba **Web** → **Run until 1 month from today**. No plano gratuito o site para se ninguém clicar nisso (o PythonAnywhere manda e-mail antes).
 - **Atualizar a tela:** nada a fazer; cada mudança no `main` é publicada sozinha no GitHub Pages.
 - **Atualizar o servidor** (quando o `flask_app.py` mudar): no console Bash, repita o `wget` do passo 3 e clique em **Reload** na aba Web.
-- **Cópia de segurança:** baixe pela aba **Files** o arquivo `cnes_gestor.sqlite3` (usuários e configurações). As configurações também saem por **Configurações → Exportar configurações**. Os extratos podem ser reimportados do Elasticnes.
+- **Cópias de segurança:** veja a seção abaixo.
+
+## Cópias de segurança
+
+O plano gratuito do PythonAnywhere (contas criadas depois de janeiro de 2026) não tem tarefas agendadas. Por isso o próprio servidor faz a cópia: **no primeiro acesso de cada dia** ele guarda uma cópia do banco na pasta `~/mysite/backups/`. Não é preciso configurar nada.
+
+- **O que entra:** usuários (com a senha em hash), configurações e classificações (regras da GTIR, Regional_TAB, recorte, logotipo, modelos), regras do Diagnóstico, a lista de competências importadas e o registro de acessos. Sessões abertas e senhas erradas ficam de fora.
+- **O que não entra:** os extratos (até 400 MB). Eles podem ser baixados de novo do Elasticnes, e o PC da GTIR já guarda os CSV.
+- **Quantas ficam:** as dos últimos 7 dias, uma por semana das últimas 4 semanas e uma por mês dos últimos 6 meses (e todas as das últimas 48 horas). Cada cópia tem poucas centenas de KB; o total fica bem abaixo de 20 MB.
+- **Cópia fora do servidor:** em **Equipe → Cópias de segurança**, o administrador baixa qualquer cópia para o computador. Se passar 7 dias sem ninguém baixar, a ferramenta lembra o administrador ao entrar. Guarde os arquivos numa pasta do computador de trabalho (não em repositório nem em nuvem pessoal: há nomes e IPs da equipe).
+- **Fazer uma cópia na hora:** botão **Fazer uma cópia agora** na mesma aba, ou no console Bash: `cd ~/mysite && python3 flask_app.py copia`.
+
+### Restaurar uma cópia de segurança
+
+1. Se a cópia está no seu computador, envie o arquivo pela aba **Files** para a pasta `~/mysite/backups/` (no comando abaixo, use o nome do arquivo como ele estiver lá).
+2. Aba **Consoles** → **Bash**:
+   ```bash
+   cd ~/mysite && ls backups/
+   python3 flask_app.py restaurar backups/copia-2026-12-10.sqlite3.gz
+   ```
+   Antes de trocar, o servidor guarda uma cópia do estado atual (então dá para desfazer). A lista de extratos continua a de hoje, porque os arquivos dos extratos não mudam.
+3. Aba **Web** → **Reload**. Todos precisam entrar de novo.
+
+Se a conta do PythonAnywhere for perdida: crie a conta e o site de novo (passos 1 a 4 da instalação, sem o `criar-admin`), envie a cópia para `~/mysite/backups/`, rode o `restaurar` e clique em **Reload**. Depois, reimporte os extratos pela tela **Importar**.
 
 ## Testar no próprio computador
 

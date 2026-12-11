@@ -191,6 +191,22 @@ function montarConta(u: Usuario) {
   div.querySelector('[data-sair]')!.addEventListener('click', sair);
   div.querySelector('[data-senha]')!.addEventListener('click', () => void pedirNovaSenha(false));
   div.querySelector('[data-equipe]')?.addEventListener('click', () => void abrirEquipe(u));
+  if (u.admin) void lembrarCopia(u);
+}
+
+/** Lembra o administrador de baixar uma cópia de segurança para o computador, se faz tempo. */
+async function lembrarCopia(u: Usuario) {
+  let ultima: string | null;
+  try { ({ ultimaBaixada: ultima } = await api<Copias>('/copias')); } catch { return; }
+  const dias = diasDesde(ultima);
+  if (dias < LEMBRAR_DIAS) return;
+  const a = document.createElement('div');
+  a.className = 'aviso-nuvem'; a.setAttribute('role', 'status');
+  a.innerHTML = `${ultima ? `Faz ${dias} dias que ninguém baixa uma cópia de segurança para o computador.` : 'Ninguém baixou ainda uma cópia de segurança para o computador.'}
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" type="button" data-ver>Ver cópias</button><button class="btn fantasma" type="button" data-depois>Depois</button></div>`;
+  document.body.append(a);
+  a.querySelector('[data-ver]')!.addEventListener('click', () => { a.remove(); void abrirEquipe(u, 'copias'); });
+  a.querySelector('[data-depois]')!.addEventListener('click', () => a.remove());
 }
 
 interface Pessoa extends Usuario { ultimoIp: string | null; conectado: number; bloqueado: boolean }
@@ -198,8 +214,23 @@ interface Sessao { id: string; login: string; nome: string; ip: string | null; d
 interface Bloqueio { chave: string; login: string | null; ip: string; tentativas: number; maximo: number; bloqueado: boolean; ultima: string; liberaEm: string }
 interface Registro { quando: string; login: string | null; acao: string; detalhe: string | null; ip: string | null }
 
-type Aba = 'pessoas' | 'conectados' | 'acessos' | 'bloqueios';
-const ABAS: [Aba, string][] = [['pessoas', 'Pessoas'], ['conectados', 'Conectados agora'], ['acessos', 'Histórico de acessos'], ['bloqueios', 'Bloqueios']];
+interface Copia { nome: string; quando: string; tamanho: number }
+interface Copias { copias: Copia[]; ultimaBaixada: string | null; dias: number; semanas: number; meses: number }
+
+type Aba = 'pessoas' | 'conectados' | 'acessos' | 'bloqueios' | 'copias';
+const ABAS: [Aba, string][] = [['pessoas', 'Pessoas'], ['conectados', 'Conectados agora'], ['acessos', 'Histórico de acessos'], ['bloqueios', 'Bloqueios'], ['copias', 'Cópias de segurança']];
+/** Depois de quantos dias sem baixar uma cópia para o computador a ferramenta lembra o administrador. */
+const LEMBRAR_DIAS = 7;
+const diasDesde = (s: string | null) => s ? Math.floor((Date.now() - new Date(s).getTime()) / 86400000) : Infinity;
+
+/** Baixa um arquivo do servidor (com o token) e entrega como download do navegador. */
+async function baixarArquivo(caminho: string, nome: string) {
+  const r = await fetch(BASE + '/api' + caminho, { credentials: 'omit', headers: { Authorization: `Bearer ${lerToken()}` } });
+  if (!r.ok) throw new Error(r.status === 404 ? 'Essa cópia não existe mais no servidor. Clique em Atualizar.' : `O servidor respondeu ${r.status}.`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = nome; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 
 /** Como cada linha do registro aparece no histórico. d = detalhe (em geral, o usuário afetado). */
 const ROTULOS: Record<string, (d: string) => string> = {
@@ -208,7 +239,8 @@ const ROTULOS: Record<string, (d: string) => string> = {
   'ativar': (d) => `Reativou ${d}`, 'tornarAdmin': (d) => `Tornou ${d} administrador`, 'tirarAdmin': (d) => `Tirou ${d} de administrador`,
   'encerrarSessoes': (d) => `Desconectou ${d}`, 'encerrou sessão': (d) => `Encerrou uma sessão de ${d}`, 'desbloqueou': (d) => `Desbloqueou ${d}`,
   'alterou configuração': () => 'Alterou uma configuração', 'enviou extrato': (d) => `Enviou extrato ${d}`,
-  'baixou extrato': (d) => `Baixou extrato ${d}`, 'apagou extrato': (d) => `Apagou extrato ${d}`, 'apagou toda a base': () => 'Apagou toda a base',
+  'baixou extrato': (d) => `Baixou extrato ${d}`, 'fez cópia de segurança': () => 'Fez uma cópia de segurança',
+  'baixou cópia de segurança': () => 'Baixou uma cópia de segurança', 'restaurou cópia de segurança': (d) => `Restaurou a cópia ${d}`, 'apagou extrato': (d) => `Apagou extrato ${d}`, 'apagou toda a base': () => 'Apagou toda a base',
 };
 const TIPOS: Record<string, (a: string) => boolean> = {
   todos: () => true, entradas: (a) => a === 'entrou' || a === 'saiu', erros: (a) => a === 'login recusado',
@@ -222,11 +254,11 @@ const CONFIRMAR: Record<string, (nome: string) => string> = {
   tirarAdmin: (n) => `Tirar ${n} de administrador? Ela deixa de ver a janela Equipe e de apagar a base.`,
 };
 
-async function abrirEquipe(eu: Usuario) {
+async function abrirEquipe(eu: Usuario, abaInicial: Aba = 'pessoas') {
   let dlg = document.querySelector<HTMLDialogElement>('dialog.dlg-equipe');
   if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'dlg-equipe'; document.body.append(dlg); }
   const d = dlg;
-  let aba: Aba = 'pessoas', aviso = '', filtroLogin = '', filtroTipo = 'todos';
+  let aba: Aba = abaInicial, aviso = '', filtroLogin = '', filtroTipo = 'todos';
   const data = (s: string | null) => s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
   const hora = (s: string) => new Date(s).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const selo = (txt: string, cor: string) => `<span class="selo ${cor}">${txt}</span>`;
@@ -304,9 +336,26 @@ async function abrirEquipe(eu: Usuario) {
       </tbody></table></div>` : `<p class="vazio">Nenhum bloqueio agora. Ninguém errou a senha nos últimos ${janelaMinutos} minutos.</p>`}`;
   };
 
+  const conteudoCopias = async () => {
+    const { copias, ultimaBaixada, dias, semanas, meses } = await api<Copias>('/copias');
+    const kb = (b: number) => b < 1048576 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
+    const atraso = diasDesde(ultimaBaixada);
+    const dia = (s: string) => new Date(s).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+    return `<p class="sub">Todo dia, no primeiro acesso, o servidor guarda sozinho uma cópia dos usuários, das configurações, das regras do Diagnóstico e da lista de competências. Os extratos não entram: eles podem ser baixados de novo do CNES. Ficam as cópias dos últimos ${dias} dias, uma por semana das últimas ${semanas} semanas e uma por mês dos últimos ${meses} meses.</p>
+      <div class="${atraso >= LEMBRAR_DIAS ? 'senha" style="background:#fff3d6;border-color:#f1d39a' : 'senha'}">
+        ${ultimaBaixada ? `Última cópia baixada para um computador: <b>${data(ultimaBaixada)}</b>${atraso >= LEMBRAR_DIAS ? `, há ${atraso} dias` : ''}.` : '<b>Ninguém baixou uma cópia para o computador ainda.</b>'}
+        <br><small>As cópias da lista abaixo ficam no próprio servidor. Baixe a mais recente pelo menos uma vez por semana e guarde numa pasta do seu computador, para o caso de a conta do PythonAnywhere ter algum problema.</small></div>
+      <div class="linha" style="margin:8px 0"><button class="btn" type="button" data-copia-agora>Fazer uma cópia agora</button></div>
+      ${copias.length ? `<div class="tabela-caixa rolar"><table><thead><tr><th>Cópia de</th><th>Tamanho</th><th></th></tr></thead><tbody>
+      ${copias.map((c, i) => `<tr><td>${/-\d{4}\.sqlite3/.test(c.nome) ? data(c.quando) : dia(c.quando)}${i === 0 ? ` ${selo('Mais recente', 'verde')}` : ''}</td><td>${kb(c.tamanho)}</td>
+        <td><button type="button" data-baixar-copia="${esc(c.nome)}">Baixar</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="vazio">Nenhuma cópia ainda.</p>'}
+      <p class="sub">Para voltar a uma cópia, veja “Restaurar uma cópia de segurança” no guia do servidor (servidor/LEIAME.md).</p>`;
+  };
+
   const desenhar = async () => {
     let corpo = '';
-    try { corpo = await { pessoas: conteudoPessoas, conectados: conteudoConectados, acessos: conteudoAcessos, bloqueios: conteudoBloqueios }[aba](); }
+    try { corpo = await { pessoas: conteudoPessoas, conectados: conteudoConectados, acessos: conteudoAcessos, bloqueios: conteudoBloqueios, copias: conteudoCopias }[aba](); }
     catch (err) { corpo = `<p class="dlg-erro">${esc((err as Error).message)}</p>`; }
     d.innerHTML = `
       <div class="topo"><div><h2>Equipe e acessos</h2><p class="sub" style="margin:0">Quem entra no CNES Gestor, de onde e quando.</p></div>
@@ -341,6 +390,16 @@ async function abrirEquipe(eu: Usuario) {
     }));
     d.querySelectorAll<HTMLButtonElement>('[data-desbloquear]').forEach((b) => b.addEventListener('click', async () => {
       try { await api('/bloqueios/desbloquear', 'POST', { chave: b.dataset.desbloquear }); await desenhar(); } catch (err) { falhou(err); }
+    }));
+    d.querySelector<HTMLButtonElement>('[data-copia-agora]')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
+      try { await api('/copias', 'POST'); await desenhar(); } catch (err) { b.disabled = false; falhou(err); }
+    });
+    d.querySelectorAll<HTMLButtonElement>('[data-baixar-copia]').forEach((b) => b.addEventListener('click', async () => {
+      const nome = b.dataset.baixarCopia!;
+      b.disabled = true;
+      try { await baixarArquivo(`/copias/${encodeURIComponent(nome)}`, `cnes-gestor-${nome}`); await desenhar(); }
+      catch (err) { b.disabled = false; falhou(err); }
     }));
     d.querySelectorAll<HTMLSelectElement>('[data-filtro]').forEach((s) => s.addEventListener('change', () => {
       if (s.dataset.filtro === 'login') filtroLogin = s.value; else filtroTipo = s.value;

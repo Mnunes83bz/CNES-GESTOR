@@ -4,11 +4,14 @@ O servidor só guarda e entrega. Todo o processamento continua no navegador de q
 porque o plano gratuito tem pouca CPU. O que fica aqui:
   - os extratos importados, compactados (gzip), um arquivo por extrato em dados/;
   - as configurações compartilhadas (regras da GTIR, Regional_TAB, recorte, logotipo, modelos);
-  - os usuários da equipe e um registro de acessos.
+  - os usuários da equipe e um registro de acessos;
+  - cópias de segurança diárias do banco (usuários, configurações, regras), em backups/.
 
 A tela fica no GitHub Pages e fala com este servidor por HTTPS, com um token de sessão
 (cabeçalho Authorization). Só quem entrou com usuário e senha recebe dados.
 Primeiro administrador:  python3 flask_app.py criar-admin <login> "<Nome>"
+Cópia de segurança agora:  python3 flask_app.py copia
+Voltar para uma cópia:     python3 flask_app.py restaurar backups/<arquivo>.sqlite3.gz
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import secrets
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -34,6 +38,7 @@ PASTA = Path(__file__).resolve().parent
 DADOS = PASTA / 'dados'
 BANCO = PASTA / 'cnes_gestor.sqlite3'
 PAGINA = PASTA / 'index.html'
+COPIAS = PASTA / 'backups'
 # Limite do que os extratos podem ocupar. O plano gratuito tem 512 MB para tudo;
 # o resto fica para o código, o banco e folga. Passou disso, sai a competência mais antiga.
 LIMITE_BYTES = int(os.environ.get('CNES_LIMITE_MB', '400')) * 1024 * 1024
@@ -147,7 +152,11 @@ def fechar(_exc):
 
 def iniciar_banco() -> None:
     DADOS.mkdir(exist_ok=True)
-    with sqlite3.connect(BANCO) as c:
+    iniciar_banco_em(BANCO)
+
+
+def iniciar_banco_em(arquivo: Path) -> None:
+    with closing(sqlite3.connect(arquivo)) as c, c:
         c.executescript(ESQUEMA)
         for tabela, colunas in COLUNAS_NOVAS.items():
             tem = {r[1] for r in c.execute(f'PRAGMA table_info({tabela})')}
@@ -678,6 +687,168 @@ def excluir_todos():
     return jsonify(ok=True)
 
 
+# ---------------------------------------------------------------- cópias de segurança
+#
+# O plano gratuito do PythonAnywhere (contas novas) não tem tarefas agendadas. Por isso a cópia do dia
+# é feita pelo próprio servidor, no primeiro pedido de cada dia. A cópia leva o banco inteiro
+# (usuários, configurações, regras e a lista de extratos), menos as sessões abertas e as senhas erradas.
+# Os extratos não entram: são grandes e podem ser baixados de novo do CNES.
+# Ficam as cópias dos últimos 7 dias, uma por semana das últimas 4 semanas e uma por mês dos últimos 6 meses
+# (e todas as das últimas 48 horas).
+
+FUSO = timezone(timedelta(hours=-3))  # horário de Brasília (sem horário de verão desde 2019)
+RE_COPIA = re.compile(r'^copia-(\d{4}-\d{2}-\d{2})(?:-(\d{4}))?\.sqlite3\.gz$')
+GUARDA_DIAS, GUARDA_SEMANAS, GUARDA_MESES = 7, 4, 6
+_copia_verificada = ''
+
+
+def hoje_local() -> datetime:
+    return datetime.now(FUSO)
+
+
+def lista_copias() -> list[tuple[str, datetime]]:
+    """Cópias existentes, da mais nova para a mais antiga."""
+    saida = []
+    if COPIAS.is_dir():
+        for f in COPIAS.iterdir():
+            m = RE_COPIA.match(f.name)
+            if m:
+                saida.append((f.name, datetime.strptime(m[1] + (m[2] or '0000'), '%Y-%m-%d%H%M')))
+    return sorted(saida, key=lambda x: x[1], reverse=True)
+
+
+def escolher_copias(copias: list[tuple[str, datetime]]) -> set[str]:
+    """Quais cópias ficam: a mais nova de cada um dos 7 dias, 4 semanas e 6 meses mais recentes que têm cópia."""
+    fica: set[str] = set()
+    vistos: dict[str, set] = {'dia': set(), 'semana': set(), 'mes': set()}
+    limites = {'dia': GUARDA_DIAS, 'semana': GUARDA_SEMANAS, 'mes': GUARDA_MESES}
+    for nome, quando in sorted(copias, key=lambda x: x[1], reverse=True):
+        chaves = {'dia': quando.date(), 'semana': quando.isocalendar()[:2], 'mes': (quando.year, quando.month)}
+        for tipo, chave in chaves.items():
+            if chave not in vistos[tipo] and len(vistos[tipo]) < limites[tipo]:
+                vistos[tipo].add(chave)
+                fica.add(nome)
+    return fica
+
+
+def fazer_copia(com_hora: bool = False) -> str:
+    """Grava uma cópia do banco em backups/ e apaga as que saíram da regra. Devolve o nome do arquivo."""
+    COPIAS.mkdir(exist_ok=True)
+    agora_ = hoje_local()
+    nome = f"copia-{agora_:%Y-%m-%d}{agora_.strftime('-%H%M') if com_hora else ''}.sqlite3.gz"
+    tmp = COPIAS / f'.{nome}.{secrets.token_hex(4)}.tmp'
+    try:
+        with closing(sqlite3.connect(BANCO, timeout=20)) as origem, closing(sqlite3.connect(str(tmp) + '.db')) as copia:
+            origem.backup(copia)
+            # sessões e senhas erradas não servem numa restauração (e quem restaura entra de novo)
+            copia.execute('DELETE FROM sessoes')
+            copia.execute('DELETE FROM tentativas')
+            copia.commit()
+            copia.execute('VACUUM')
+        with open(str(tmp) + '.db', 'rb') as f, gzip.open(tmp, 'wb', compresslevel=9) as z:
+            z.write(f.read())
+        tmp.replace(COPIAS / nome)
+    finally:
+        Path(str(tmp) + '.db').unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+    copias = lista_copias()
+    # as das últimas 48 horas ficam todas (uma feita à mão, ou antes de restaurar, não apaga a do dia)
+    recentes = {n for n, q in copias if q >= agora_.replace(tzinfo=None) - timedelta(hours=48)}
+    fica = escolher_copias(copias) | recentes | {nome}
+    for n, _ in copias:
+        if n not in fica:
+            (COPIAS / n).unlink(missing_ok=True)
+    return nome
+
+
+@app.before_request
+def copia_do_dia():
+    """Primeiro pedido do dia: faz a cópia, se ainda não houver uma de hoje. Nunca atrapalha o pedido."""
+    global _copia_verificada
+    dia = hoje_local().strftime('%Y-%m-%d')
+    if _copia_verificada == dia:
+        return
+    try:
+        if not any(n.startswith(f'copia-{dia}') for n, _ in lista_copias()):
+            fazer_copia()
+        _copia_verificada = dia
+    except Exception as e:  # noqa: BLE001 - a cópia falhar não pode derrubar o site
+        print(f'Cópia de segurança falhou: {e!r}', file=sys.stderr)
+
+
+def ultima_baixada() -> str | None:
+    r = db().execute("SELECT MAX(quando) FROM registro WHERE acao='baixou cópia de segurança'").fetchone()
+    return r[0]
+
+
+@app.get('/api/copias')
+@exige_admin
+def ver_copias():
+    copias = [{'nome': n, 'quando': q.replace(tzinfo=FUSO).isoformat(), 'tamanho': (COPIAS / n).stat().st_size}
+              for n, q in lista_copias()]
+    return jsonify(copias=copias, ultimaBaixada=ultima_baixada(), dias=GUARDA_DIAS, semanas=GUARDA_SEMANAS, meses=GUARDA_MESES)
+
+
+@app.post('/api/copias')
+@exige_admin
+def nova_copia():
+    nome = fazer_copia(com_hora=True)
+    registrar('fez cópia de segurança', nome)
+    return jsonify(ok=True, nome=nome)
+
+
+@app.get('/api/copias/<nome>')
+@exige_admin
+def baixar_copia(nome: str):
+    if not RE_COPIA.match(nome) or not (COPIAS / nome).is_file():
+        abort(404)
+    registrar('baixou cópia de segurança', nome)
+    return send_file(COPIAS / nome, mimetype='application/gzip', as_attachment=True, download_name=f'cnes-gestor-{nome}')
+
+
+def restaurar(arquivo: str) -> None:
+    """Volta o banco para uma cópia. Antes, guarda uma cópia do estado atual. A lista de extratos fica a de hoje,
+    porque os arquivos dos extratos em dados/ são os de hoje. Todos precisam entrar de novo depois."""
+    origem = Path(arquivo)
+    if not origem.is_file():
+        origem = COPIAS / arquivo
+    if not origem.is_file():
+        sys.exit(f'Não achei o arquivo {arquivo}. As cópias ficam em {COPIAS}.')
+    tmp = BANCO.with_name(f'.restaurando-{secrets.token_hex(4)}.sqlite3')
+    try:
+        try:
+            with gzip.open(origem, 'rb') as z:
+                tmp.write_bytes(z.read())
+        except OSError:
+            sys.exit('Esse arquivo não é uma cópia de segurança do CNES Gestor (esperado .sqlite3.gz).')
+        with closing(sqlite3.connect(tmp)) as c:
+            try:
+                ok = c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+                tabelas = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            except sqlite3.DatabaseError:
+                ok, tabelas = False, set()
+            if not ok or not {'usuarios', 'config', 'extratos'} <= tabelas:
+                sys.exit('Esse arquivo não é uma cópia de segurança válida do CNES Gestor.')
+        antes = fazer_copia(com_hora=True)
+        print(f'Estado atual guardado em {COPIAS / antes}.')
+        iniciar_banco_em(tmp)
+        with closing(sqlite3.connect(tmp)) as c:
+            c.execute('ATTACH DATABASE ? AS atual', (str(BANCO),))
+            c.execute('DELETE FROM extratos')
+            c.execute('INSERT INTO extratos SELECT * FROM atual.extratos')
+            c.execute('DELETE FROM sessoes')
+            c.execute('DELETE FROM tentativas')
+            c.commit()
+            c.execute('DETACH DATABASE atual')
+        tmp.replace(BANCO)
+    finally:
+        tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(BANCO)) as c, c:
+        c.execute('INSERT INTO registro (quando,login,acao,detalhe,ip) VALUES (?,?,?,?,?)',
+                  (agora(), None, 'restaurou cópia de segurança', origem.name, None))
+    print(f'Pronto: banco restaurado de {origem.name}. Clique em Reload na aba Web. Todos precisam entrar de novo.')
+
+
 @app.errorhandler(413)
 def grande_demais(_e):
     return jsonify(erro='Arquivo grande demais para o servidor.'), 413
@@ -704,6 +875,10 @@ def criar_admin(login: str, nome: str) -> None:
 if __name__ == '__main__':
     if len(sys.argv) >= 4 and sys.argv[1] == 'criar-admin':
         criar_admin(sys.argv[2], ' '.join(sys.argv[3:]))
+    elif len(sys.argv) == 2 and sys.argv[1] == 'copia':
+        print(f'Cópia feita: {COPIAS / fazer_copia(com_hora=True)}')
+    elif len(sys.argv) == 3 and sys.argv[1] == 'restaurar':
+        restaurar(sys.argv[2])
     elif len(sys.argv) >= 2 and sys.argv[1] == 'rodar':  # só para testar no próprio computador
         app.run(port=5000)
     else:
