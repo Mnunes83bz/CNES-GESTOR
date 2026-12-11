@@ -145,3 +145,24 @@ table.cruzada td.var{text-align:right;font-variant-numeric:tabular-nums}
 .abas button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;min-height:44px;font-weight:600;color:#4f6575;margin-bottom:-1px}
 .abas button[aria-selected="true"]{color:#176a86;border-bottom-color:#176a86}
 .logo-vazio-cfg{display:inline-flex;align-items:center;justify-content:center;min-width:220px;height:60px;padding:0 12px;border:1px dashed #9db3bd;border-radius:8px;color:#6b8291;font-size:12px}
+
+/* Unidades: classificar ali mesmo (linha clicável e lote) */
+.lote{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:12px 14px;margin:0 0 12px;border-radius:12px;background:#eaf4f8;border:1px solid #bcdbe7}
+.lote>span{font-weight:700;color:#12455a;align-self:center;min-width:150px}
+.lote label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#4f6575;min-width:190px}
+#tabelaUnid tbody tr[data-linha]{cursor:pointer}
+#tabelaUnid tbody tr[data-linha]:hover td{background:#f3f8fa}
+#tabelaUnid tbody tr.marcada td{background:#e3f0f6}
+#tabelaUnid td.marca,#tabelaUnid th.marca{width:34px;padding-right:0}
+#tabelaUnid input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;cursor:pointer}
+.editavel{display:inline-flex;align-items:center;gap:6px}
+.editavel::after{content:"✎";font-size:12px;color:#7d93a3;opacity:0}
+tr:hover .editavel::after,tr:focus-within .editavel::after{opacity:1}
+.link.regra{font-weight:500;text-decoration-style:dotted;color:inherit}
+.link.regra:hover{color:#176a86;text-decoration-style:solid}
+#tabelaUnid td.marca,#tabelaUnid th.marca{vertical-align:middle}
+/* Cabeçalhos que ordenam a tabela */
+th>.ordenar{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;font-weight:inherit;cursor:pointer;display:inline;text-align:left;min-height:0}
+th>.ordenar .seta{font-size:10px;color:#a3b4c0;margin-left:4px;white-space:nowrap}
+th>.ordenar:hover .seta,th>.ordenar.ativo .seta{color:#176a86}
+th>.ordenar.ativo{color:#12455a;font-weight:700}

@@ -123,7 +123,7 @@ export interface Diagnostico {
 }
 
 /** Uma família de CBO conta como revisada quando a configuração (padrão ou regra) diz algo sobre ela. */
-const cboRevisado = (codCbo: string, cfg: Config) => cfg.cbo[codCbo] !== undefined || cfg.cbo[codCbo.slice(0, 4)] !== undefined;
+export const cboRevisado = (codCbo: string, cfg: Config) => cfg.cbo[codCbo] !== undefined || cfg.cbo[codCbo.slice(0, 4)] !== undefined;
 
 /**
  * Levanta o que está sem classificação na base (todas as linhas da competência),

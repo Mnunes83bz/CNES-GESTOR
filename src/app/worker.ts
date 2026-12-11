@@ -4,12 +4,12 @@ import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
 import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
-import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
+import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo as linhasDoEscopoBase, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { definirLogo, gerarXlsx } from '../exportar/xlsx';
 import { naRede, processar, type Linha } from '../core/processar';
 import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
-import { aplicarRegras, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
+import { aplicarRegras, cboRevisado, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
 let regional: Config['regional'] = CONFIG_PADRAO.regional;
@@ -20,6 +20,13 @@ let cabBase: string[] = [];
 let nomesArquivos: string[] = [];
 let todasBase: string[][] = [];
 let linhas: Linha[] = [];
+/** Município escolhido no alto da tela (vazio = todos). Não vale no modo Rede, que já é um município só. */
+let municipio = '';
+const comMunicipio = (escopo: Escopo) => !!municipio && escopo !== 'rede';
+function linhasDoEscopo(ls: Linha[], escopo: Escopo, comp: string, c: Config): Linha[] {
+  const r = linhasDoEscopoBase(ls, escopo, comp, c);
+  return comMunicipio(escopo) ? r.filter((l) => l.municipio === municipio) : r;
+}
 
 const post = (m: unknown) => (self as unknown as Worker).postMessage(m);
 const passo = (etapa: string, feito: number, total: number) => post({ tipo: 'progresso', etapa, feito, total });
@@ -136,6 +143,7 @@ async function carregar(arquivos: Fonte[], substituir = false, restaurado = fals
     perdidas,
     total: linhas.length,
     municipios: new Set(linhas.map((l) => l.municipio)).size,
+    listaMunicipios: [...new Set(linhas.map((l) => l.municipio).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')),
     colunas,
     cboReconhecido: linhas.length ? comCbo / linhas.length : 0,
     competencias,
@@ -172,6 +180,8 @@ async function resumoGuardado() {
 }
 
 const NOMES_ESCOPO: Record<string, string> = { rede: 'Rede FMS Niterói', alvo_estadual: 'Vínculos estaduais dos profissionais da rede', estadual: 'Toda a base estadual' };
+/** Nome do recorte para títulos e exportações, já com o município quando há um escolhido. */
+const nomeEscopo = (e: Escopo) => (NOMES_ESCOPO[e] ?? e) + (comMunicipio(e) ? ` · município ${municipio}` : '');
 const ROTULO_CAT = Object.fromEntries(ORDEM_CATEGORIAS);
 const membrosDe = (ls: Linha[], chave: string) => ls.filter((l) => l.chaveEquipe === chave)
   .sort((a, b) => ORDEM_CATEGORIAS.findIndex(([c]) => c === a.cat) - ORDEM_CATEGORIAS.findIndex(([c]) => c === b.cat) || a.prof.localeCompare(b.prof, 'pt-BR'));
@@ -181,7 +191,7 @@ function exportarEquipes(escopo: Escopo, comp: string, f: FiltroEquipes) {
   const es = filtrarEquipes(listaEquipes(ls), f);
   const chaves = new Set(es.map((e) => e.chave));
   const filtros = [f.tipoUnidade && `tipo de unidade ${f.tipoUnidade}`, f.sigla && `tipo de equipe ${f.sigla}`, f.situacao && `situação ${f.situacao === 'CLASSIFICADA' ? 'classificadas' : f.situacao}`, f.busca && `busca "${f.busca}"`].filter(Boolean);
-  const contexto = `${NOMES_ESCOPO[escopo]} · competência ${competenciaExibicao(comp)} · ${es.length} equipes${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''}`;
+  const contexto = `${nomeEscopo(escopo)} · competência ${competenciaExibicao(comp)} · ${es.length} equipes${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''}`;
   const cats = ORDEM_CATEGORIAS.filter(([c]) => es.some((e) => e.porCategoria[c]));
   const membros = ls.filter((l) => chaves.has(l.chaveEquipe)).sort((a, b) => a.municipio.localeCompare(b.municipio) || a.equipe.localeCompare(b.equipe) || a.prof.localeCompare(b.prof));
   const bytes = gerarXlsx([
@@ -196,7 +206,7 @@ function exportarEquipes(escopo: Escopo, comp: string, f: FiltroEquipes) {
       linhas: membros.map((l) => [competenciaExibicao(l.comp), l.municipio, l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, l.equipe, l.ine, l.eq, l.prof, l.cns, ROTULO_CAT[l.cat] ?? l.cat, l.codCbo, l.descCbo, l.vinRaw, l.vin, l.ch]),
     },
   ]);
-  return { bytes, nome: `equipes_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
+  return { bytes, nome: `equipes_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
 function profissionaisDo(escopo: Escopo, comp: string) {
@@ -209,7 +219,7 @@ const vinculosDe = (cns: string, comp: string) => linhas.filter((l) => l.cns ===
 function exportarProfissionais(escopo: Escopo, comp: string, f: FiltroProfissionais) {
   const ps = filtrarProfissionais(profissionaisDo(escopo, comp), f);
   const filtros = [f.alerta === 'multiplo' && 'vínculos múltiplos', f.alerta === 'excesso' && 'possível excesso de carga', f.categoria && `categoria ${f.categoria}`, f.vinculo && `vínculo ${f.vinculo}`, f.busca && `busca "${f.busca}"`].filter(Boolean);
-  const contexto = `${NOMES_ESCOPO[escopo]} · competência ${competenciaExibicao(comp)} · ${ps.length} profissionais${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''} · alertas: APS acima de ${LIMITE_APS}h, total no estado acima de ${LIMITE_TOTAL}h`;
+  const contexto = `${nomeEscopo(escopo)} · competência ${competenciaExibicao(comp)} · ${ps.length} profissionais${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''} · alertas: APS acima de ${LIMITE_APS}h, total no estado acima de ${LIMITE_TOTAL}h`;
   const cnsSet = new Set(ps.map((p) => p.cns));
   const vs = linhas.filter((l) => cnsSet.has(l.cns) && (!comp || l.comp === comp)).sort((a, b) => a.prof.localeCompare(b.prof) || a.municipio.localeCompare(b.municipio));
   const sim = (b: boolean) => (b ? 'Sim' : '');
@@ -225,7 +235,7 @@ function exportarProfissionais(escopo: Escopo, comp: string, f: FiltroProfission
       linhas: vs.map((l) => [l.prof, l.cns, l.municipio, l.cnes, l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, l.nj, l.codCbo, l.descCbo, l.vinRaw, l.vin, l.equipe, l.ine, l.eq === 'SEM EQUIPE' ? '' : l.eq, l.ch]),
     },
   ]);
-  return { bytes, nome: `profissionais_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
+  return { bytes, nome: `profissionais_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
 function exportarUnidades(escopo: Escopo, comp: string, f: FiltroUnidades) {
@@ -233,11 +243,11 @@ function exportarUnidades(escopo: Escopo, comp: string, f: FiltroUnidades) {
   const filtros = [f.alerta === 'fora' && 'fora da Regional_TAB', f.alerta === 'tipo' && 'tipo à classificar', f.alerta === 'baixa' && 'classificadas só pelo nome', f.regional && `regional ${f.regional}`, f.tipo && `tipo ${f.tipo}`, f.busca && `busca "${f.busca}"`].filter(Boolean);
   const bytes = gerarXlsx([{
     nome: 'Unidades', titulo: 'Unidades: tipo, equipes e profissionais',
-    contexto: `${NOMES_ESCOPO[escopo]} · competência ${competenciaExibicao(comp)} · ${us.length} unidades${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''}`,
+    contexto: `${nomeEscopo(escopo)} · competência ${competenciaExibicao(comp)} · ${us.length} unidades${filtros.length ? ' · filtros: ' + filtros.join(', ') : ''}`,
     cabecalho: ['Competência', 'Município', 'CNES', 'Nome fantasia', 'Sigla', 'Regional', 'Na Regional_TAB', 'Tipo de unidade', 'Fonte da classificação', 'Confiança', 'Motivo', 'Tipos de equipe', 'Equipes', 'Equipes à classificar', 'Profissionais', 'Carga horária total (h)'],
     linhas: us.map((u) => [competenciaExibicao(u.comp), u.municipio, u.cnes, u.nome, u.naTabela ? u.sigla : '', u.naTabela ? u.regional : '', u.naTabela ? 'Sim' : 'Não', u.tipo, u.fonte, u.confianca, u.motivo, u.siglasEquipe, u.equipes, u.equipesPendentes, u.profissionais, u.ch]),
   }]);
-  return { bytes, nome: `unidades_${norm(NOMES_ESCOPO[escopo]).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
+  return { bytes, nome: `unidades_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}_${comp}.xlsx` };
 }
 
 function reprocessar(origem: string) {
@@ -311,7 +321,7 @@ const resumoLinha = (l: Linha) => ({ municipio: l.municipio, unidade: l.sigla !=
 
 function exportarPendencias(escopo: Escopo, comp: string) {
   const d = diagnosticoDe(escopo, comp);
-  const contexto = `Base toda da competência ${competenciaExibicao(comp)} · coluna "No recorte" = ${NOMES_ESCOPO[escopo]} · ${regras.length} regra(s) da GTIR em uso`;
+  const contexto = `Base toda da competência ${competenciaExibicao(comp)} · coluna "No recorte" = ${nomeEscopo(escopo)} · ${regras.length} regra(s) da GTIR em uso`;
   const folha = (nome: string, titulo: string, gs: GrupoPendencia[]) => ({
     nome, titulo, contexto,
     cabecalho: ['Código', 'Como aparece no CNES', 'Registros', 'No recorte', 'Profissionais', 'Municípios', 'Municípios com mais registros'],
@@ -338,7 +348,7 @@ function descreverFiltros(def: Definicao) {
 }
 function contexto(p: PedidoRel) {
   const comps = usaTodasComps(p) ? 'todas as competências importadas' : `competência ${competenciaExibicao(p.comp)}`;
-  return [NOMES_ESCOPO[p.escopo], comps, descreverFiltros(p.def) && 'filtros: ' + descreverFiltros(p.def)].filter(Boolean).join(' · ');
+  return [nomeEscopo(p.escopo), comps, descreverFiltros(p.def) && 'filtros: ' + descreverFiltros(p.def)].filter(Boolean).join(' · ');
 }
 
 /** Uma medida: o resultado como sempre. Várias: uma subcoluna por medida em cada coluna, e o total de cada uma. */
@@ -407,6 +417,7 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     if (m.tipo === 'credencial') definirCredencial(m.servidor, m.token);
     else if (m.tipo === 'logo') definirLogo(m.logo ?? null);
+    else if (m.tipo === 'municipio') municipio = String(m.valor ?? '');
     else if (m.tipo === 'arquivos') {
       const fs = (m.arquivos as File[]).map((a, i): Fonte => ({ nome: a.name, caminho: m.caminhos?.[i] || a.name, tamanho: a.size, bytes: async () => new Uint8Array(await a.arrayBuffer()) }));
       await carregar(fs, m.substituir);
@@ -513,7 +524,10 @@ self.onmessage = async (e: MessageEvent) => {
       post({ tipo: 'profissionais', id: m.id, profissionais: profissionaisDo(m.escopo as Escopo, m.comp) });
     } else if (m.tipo === 'profissional') {
       const vs = vinculosDe(m.cns, m.comp);
-      post({ tipo: 'profissional', cns: m.cns, vinculos: vs.map((l) => ({ municipio: l.municipio, unidade: l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, nj: l.nj, cbo: `${l.codCbo} ${l.descCbo}`.trim(), vin: l.vin, vinRaw: l.vinRaw, equipe: l.equipe, eq: l.eq, ch: l.ch, rede: naRede(l, cfg) })) });
+      post({ tipo: 'profissional', cns: m.cns, vinculos: vs.map((l) => ({ municipio: l.municipio, unidade: l.sigla !== 'À CLASSIFICAR' ? l.sigla : l.nome, nj: l.nj, cbo: `${l.codCbo} ${l.descCbo}`.trim(), cat: l.cat, vin: l.vin, vinRaw: l.vinRaw, equipe: l.equipe, eq: l.eq, ch: l.ch, rede: naRede(l, cfg),
+        // códigos para classificar dali mesmo (regra do Diagnóstico) e se cada um está pendente
+        codVin: codigoInicial(l.vinRaw), codCbo: l.codCbo ? l.codCbo.slice(0, 4) : '', codEq: codigoEquipe(l.eqRaw),
+        pendCbo: l.cat === 'OUTRO' && !!l.codCbo && !cboRevisado(l.codCbo, cfg) })) });
     } else if (m.tipo === 'exportarProfissionais') {
       const { bytes, nome } = exportarProfissionais(m.escopo as Escopo, m.comp, m.filtro);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);

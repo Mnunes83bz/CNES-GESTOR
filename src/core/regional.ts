@@ -36,3 +36,24 @@ export function importarRegional(aoa: unknown[][]): { unidades: Unidade[]; ignor
   }
   return { unidades: [...vistos.values()], ignoradas, duplicadas };
 }
+
+/** Classifica várias unidades de uma vez na Regional_TAB. Campo vazio = mantém o que já está.
+ *  Unidade que ainda não está na tabela entra com o nome do CNES e, se o tipo não foi escolhido,
+ *  com o tipo que a ferramenta já tinha deduzido (para não perder a classificação ao ganhar só a regional). */
+export function classificarEmLote(
+  tabela: Unidade[], unidades: { cnes: string; nome: string; tipoAtual?: string }[], mudar: { regional?: string; tipo?: string },
+): { lista: Unidade[]; novas: number; alteradas: number } {
+  const regional = String(mudar.regional ?? '').trim().toUpperCase();
+  const tipo = String(mudar.tipo ?? '').trim().toUpperCase();
+  const porCnes = new Map(tabela.map((u) => [u.cnes, u]));
+  let novas = 0, alteradas = 0;
+  for (const x of unidades) {
+    const atual = porCnes.get(chaveCnes(x.cnes));
+    const tipoNovo = tipo || atual?.tipo || (TIPOS_UNIDADE.includes(String(x.tipoAtual ?? '')) ? x.tipoAtual : '');
+    const u = limparUnidade({ cnes: x.cnes, unidade: atual?.unidade || x.nome, sigla: atual?.sigla ?? '', regional: regional || atual?.regional || '', tipo: tipoNovo });
+    if (!u) continue;
+    if (atual) alteradas++; else novas++;
+    porCnes.set(u.cnes, u);
+  }
+  return { lista: [...porCnes.values()], novas, alteradas };
+}
