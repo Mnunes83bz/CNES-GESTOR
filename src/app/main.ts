@@ -6,6 +6,7 @@ import { classificarEmLote, limparUnidade, TIPOS_UNIDADE, type Unidade } from '.
 import { iniciarRelatorios } from './relatorios';
 import { iniciarDiagnostico } from './diagnostico';
 import { iniciarConfiguracoes } from './configuracoes';
+import { iniciarEvolucao } from './evolucao';
 import { salvarArquivo } from './salvar';
 import { competenciaExibicao } from '../core/normalizar';
 import { ONDE_GUARDA } from './guardar';
@@ -32,7 +33,7 @@ interface Pronto {
   restaurado?: boolean;
 }
 
-type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'diagnostico' | 'configuracoes';
+type Pagina = 'importar' | 'dashboard' | 'equipes' | 'profissionais' | 'unidades' | 'relatorios' | 'evolucao' | 'diagnostico' | 'configuracoes';
 const estado = {
   pagina: 'importar' as Pagina,
   pronto: null as Pronto | null,
@@ -74,6 +75,10 @@ function abrir(p: Pagina) {
   $('pagUnidades').classList.toggle('oculto', p !== 'unidades');
   $('pagRelatorios').classList.toggle('oculto', p !== 'relatorios');
   $('pagDiagnostico').classList.toggle('oculto', p !== 'diagnostico');
+  $('pagEvolucao').classList.toggle('oculto', p !== 'evolucao');
+  // A Evolução tem as próprias competências (De / Para); a do alto não vale ali.
+  $('rotComp').classList.toggle('oculto', p === 'evolucao');
+  evolucao.mostrar(p === 'evolucao');
   $('pagConfiguracoes').classList.toggle('oculto', p !== 'configuracoes');
   if (p === 'configuracoes') configuracoes.pedir();
   $('barraGlobal').classList.toggle('oculto', !estado.pronto || p === 'importar');
@@ -410,6 +415,7 @@ function baixar(nome: string, bytes: Uint8Array, tipo = 'application/vnd.openxml
   void salvarArquivo(nome, bytes, tipo);
   for (const id of ['btnExportarEquipes', 'btnExportarProf', 'btnExportarUnid']) { const b = $<HTMLButtonElement>(id); b.disabled = false; b.textContent = 'Exportar XLSX'; }
   diagnostico.arquivoPronto();
+  evolucao.arquivoPronto();
 }
 
 // ---------- profissionais ----------
@@ -551,7 +557,7 @@ function pedirUnidades() {
   estado.marcadas.clear();
   worker.postMessage({ tipo: 'unidades', id: estado.pedidoUn, escopo: estado.escopo, comp: estado.comp });
 }
-function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
+function pedirTudo() { pedirPainel(); pedirEquipes(); pedirProfs(); pedirUnidades(); diagnostico.pedir(); evolucao.pedir(); if (estado.pronto) { relatorios.mostrarConteudo(); relatorios.pedir(); } }
 
 /** Valor de cada coluna da tabela de unidades para ordenar (o que aparece na tela). */
 const valorUnidade = (u: UnidadeLinha, k: string): unknown => k === 'unidade' ? (u.naTabela ? u.sigla : u.nome) : k === 'regional' ? (u.naTabela ? u.regional : '') : (u as unknown as Record<string, unknown>)[k];
@@ -726,6 +732,15 @@ const diagnostico = iniciarDiagnostico({
   irUnidades: (alerta) => { estado.filtroUn = { alerta }; estado.paginaUn = 0; abrir('unidades'); desenharUnidades(); },
 });
 
+// ---------- evolução ----------
+const evolucao = iniciarEvolucao({
+  worker, esc, fmt,
+  pronto: () => !!estado.pronto,
+  escopo: () => estado.escopo,
+  competencias: () => estado.pronto?.competencias ?? [],
+  nomeEscopo,
+});
+
 // ---------- configurações ----------
 const configuracoes = iniciarConfiguracoes({
   worker, esc, fmt,
@@ -741,7 +756,7 @@ const configuracoes = iniciarConfiguracoes({
 // ---------- mensagens do worker ----------
 worker.onmessage = (e: MessageEvent) => {
   const m = e.data;
-  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m) || configuracoes.onMensagem(m)) return;
+  if (relatorios.onMensagem(m) || diagnostico.onMensagem(m) || configuracoes.onMensagem(m) || evolucao.onMensagem(m)) return;
   if (m.tipo === 'progresso') desenharEtapas(m.etapa, m.total ? m.feito / m.total : 0);
   else if (m.tipo === 'limpo') location.reload(); // a base só existe na memória; regras e Regional_TAB continuam guardadas
   else if (m.tipo === 'pronto') {

@@ -22,6 +22,7 @@
     <button type="button" data-pagina="unidades"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6"/></svg>Unidades</span><span class="contador oculto" id="contadorUnid"></span></button>
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
+    <button type="button" data-pagina="evolucao"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 20h18M4 16l5-6 4 3 7-8"/></svg>Evolução</span></button>
     <button type="button" data-pagina="diagnostico"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="contador oculto" id="contadorDiag"></span></button>
     <button type="button" data-pagina="configuracoes"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Configurações</span></button>
   </nav>
@@ -33,7 +34,7 @@
     <div class="controles" id="controlesGlobais">
       <label>Modo de análise<select id="selEscopo"><option value="rede">Rede FMS Niterói</option><option value="alvo_estadual">Vínculos estaduais da rede</option><option value="estadual">Toda a base estadual</option></select></label>
       <label id="rotMunicipio" class="oculto">Município<select id="selMunicipio"><option value="">Todos os municípios</option></select></label>
-      <label>Competência<select id="selComp"></select></label>
+      <label id="rotComp">Competência<select id="selComp"></select></label>
     </div>
 </div>
 <!-- IMPORTAR -->
@@ -193,6 +194,52 @@
       <div class="tabela-caixa"><table id="tabelaUnid"></table></div>
       <div class="paginacao"><span class="sub" id="unContagem"></span><span><button type="button" class="btn fantasma" id="unAnterior">Anterior</button> <button type="button" class="btn fantasma" id="unProxima">Próxima</button></span></div>
     </section>
+  </div>
+</section>
+
+<!-- EVOLUÇÃO -->
+<section id="pagEvolucao" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+  <div class="cabecalho"><div><h1>Evolução</h1><p class="sub" id="evSub">Nenhuma base carregada</p></div></div>
+  <div class="vazio" id="evVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para começar.</div>
+  <div id="evConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <div class="abas" id="evAbas" role="tablist">
+      <button type="button" role="tab" id="evAbaMes" data-aba="mes" aria-selected="true" aria-controls="evMes">Mês a mês</button>
+      <button type="button" role="tab" id="evAbaComp" data-aba="comparar" aria-selected="false" aria-controls="evComparar">Comparar duas competências</button>
+    </div>
+    <div class="cartao filtros">
+      <label id="evRotA" class="oculto">De<select id="evA"></select></label>
+      <label id="evRotB" class="oculto">Para<select id="evB"></select></label>
+      <label>Categoria<select id="evCategoria"></select></label>
+      <label>Tipo de equipe<select id="evSigla"></select></label>
+      <button type="button" class="btn fantasma" id="evLimpar">Limpar</button>
+      <button type="button" class="btn" id="evExportar" disabled>Exportar XLSX</button>
+    </div>
+    <p class="aviso-ev oculto" id="evUmaComp" role="status"></p>
+    <div id="evMes" role="tabpanel" aria-labelledby="evAbaMes" style="display:flex;flex-direction:column;gap:16px">
+      <section class="kpis" id="evKpis" aria-label="Última competência"></section>
+      <div class="graficos" id="evGraficos"></div>
+      <section class="cartao">
+        <h2>Valores por competência</h2>
+        <p class="sub">Profissionais pelo CNS. Carga: cada vínculo conta uma vez. Equipe completa: equipe da APS que atinge a composição mínima.</p>
+        <div class="tabela-caixa"><table id="evTabela"></table></div>
+      </section>
+    </div>
+    <div id="evComparar" role="tabpanel" aria-labelledby="evAbaComp" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+      <section class="kpis" id="cpKpis" aria-label="Resumo da comparação"></section>
+      <section class="cartao">
+        <h2>Antes e depois</h2>
+        <div class="tabela-caixa"><table id="cpResumo" style="min-width:520px"></table></div>
+      </section>
+      <section class="cartao">
+        <div class="chips" id="cpListas" role="group" aria-label="O que mostrar"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 10px">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#4f6575">Buscar<input type="search" id="cpBusca" placeholder="Nome, CNS, unidade, equipe ou INE" style="width:280px"></label>
+          <span class="sub" id="cpNotaLista" style="margin:0;font-size:12px"></span>
+        </div>
+        <div class="tabela-caixa" style="max-height:560px;overflow:auto"><table id="cpTabela"></table></div>
+      </section>
+    </div>
+    <p class="rodape" id="evRodape"></p>
   </div>
 </section>
 

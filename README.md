@@ -4,7 +4,7 @@ Ferramenta da **GTIR (Gestão Técnica da Informação e Regionalização) da Fu
 
 Para quem usa, é um único arquivo HTML que funciona offline: abrir no navegador, arrastar o CSV e pronto. Nada é enviado para servidores.
 
-> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Diagnóstico e Configurações.
+> **Estado:** prévia. Telas prontas: Importar e processar, Dashboard, Equipes, Profissionais, Unidades (com a Regional_TAB editável), Relatórios, Evolução (gráficos mês a mês e comparação entre duas competências: quem entrou, quem saiu e equipes que mudaram de situação), Diagnóstico e Configurações.
 
 ## Versão online da equipe
 
