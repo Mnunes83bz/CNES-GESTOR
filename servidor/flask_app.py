@@ -44,10 +44,11 @@ COPIAS = PASTA / 'backups'
 # o resto fica para o código, o banco e folga. Passou disso, sai a competência mais antiga.
 LIMITE_BYTES = int(os.environ.get('CNES_LIMITE_MB', '400')) * 1024 * 1024
 MAX_ENVIO = 60 * 1024 * 1024
-# Teto do extrato descompactado. O maior extrato real (OUT/2026) tem 53 MB; o teto deixa folga
-# para a rede crescer, mas recusa um gzip "bomba" que viraria gigabytes ao descompactar.
+# Teto do extrato descompactado. O navegador já envia o extrato enxuto (só as colunas que a ferramenta
+# usa), mas um recorte grande do Elasticnes (ex.: 10/2026 com ~400 mil linhas, 215 MB no original)
+# precisa de folga. O teto recusa um gzip "bomba" que viraria gigabytes ao descompactar.
 # O navegador usa o mesmo teto (src/app/guardar.ts, TETO_DESCOMPACTADO).
-TETO_DESCOMPACTADO = int(os.environ.get('CNES_TETO_EXTRATO_MB', '200')) * 1024 * 1024
+TETO_DESCOMPACTADO = int(os.environ.get('CNES_TETO_EXTRATO_MB', '400')) * 1024 * 1024
 CHAVES_CONFIG = {
     'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
     'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
@@ -879,8 +880,9 @@ def conferir_gzip(corpo: bytes, teto: int | None = None) -> str | None:
     return None
 
 
+# Só administradores enviam e apagam extratos: a base é uma só, a mesma para toda a equipe.
 @app.post('/api/extratos')
-@exige_login
+@exige_admin
 def enviar_extrato():
     try:
         m = json.loads(unquote(request.headers.get('X-CNES-Meta', '')))
@@ -913,7 +915,7 @@ def enviar_extrato():
 
 
 @app.delete('/api/extratos/<path:id_>')
-@exige_login
+@exige_admin
 def excluir_extrato(id_: str):
     r = db().execute('SELECT * FROM extratos WHERE id=?', (id_,)).fetchone()
     if r:

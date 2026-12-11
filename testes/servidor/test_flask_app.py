@@ -157,6 +157,37 @@ class Sessao(Base):
         self.assertIsNone(self.quem('inventado'))
 
 
+class SoAdminEnviaBase(Base):
+    def meta(self):
+        import json
+        from urllib.parse import quote
+        return quote(json.dumps({'id': 'x', 'nome': 'x.csv', 'caminho': 'x.csv', 'competencias': ['2026-10'], 'tamanhoOriginal': 10}))
+
+    def test_usuario_comum_ve_mas_nao_envia_nem_apaga(self):
+        h = self.com(self.token())
+        r = self.cliente().post('/api/extratos', data=gzip.compress(b'a;b\n'), headers={**h, 'X-CNES-Meta': self.meta()})
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('administrador', r.json['erro'])
+        self.assertEqual(self.cliente().delete('/api/extratos/x', headers=h).status_code, 403)
+        self.assertEqual(self.cliente().delete('/api/extratos', headers=h).status_code, 403)
+        self.assertEqual(self.cliente().get('/api/extratos', headers=h).status_code, 200)
+
+    def test_admin_envia_e_todos_veem_a_mesma_base(self):
+        with closing(sqlite3.connect(self.srv.BANCO)) as c, c:
+            c.execute("UPDATE usuarios SET admin=1 WHERE login='ana'")
+            c.execute("UPDATE usuarios SET ativo=1 WHERE login='bia'")
+        adm = self.com(self.token())
+        r = self.cliente().post('/api/extratos', data=gzip.compress(b'a;b\n'), headers={**adm, 'X-CNES-Meta': self.meta()})
+        self.assertEqual(r.status_code, 200)
+        with closing(sqlite3.connect(self.srv.BANCO)) as c, c:
+            c.execute("UPDATE usuarios SET admin=0 WHERE login='ana'")
+        comum = self.com(self.token(login='bia'))
+        lista = self.cliente().get('/api/extratos', headers=comum).json['extratos']
+        self.assertEqual([e['id'] for e in lista], ['x'])
+        self.assertEqual(self.cliente().get('/api/extratos/x/dados', headers=comum).status_code, 200)
+        self.assertEqual(self.cliente().delete('/api/extratos/x', headers=adm).status_code, 403)  # ana deixou de ser admin
+
+
 class Gzip(Base):
     def test_conferir_gzip(self):
         self.assertIsNone(self.srv.conferir_gzip(gzip.compress(b'a;b\n1;2\n')))
@@ -167,6 +198,8 @@ class Gzip(Base):
     def test_envio_acima_do_teto_e_recusado(self):
         import json
         from urllib.parse import quote
+        with closing(sqlite3.connect(self.srv.BANCO)) as cx, cx:
+            cx.execute("UPDATE usuarios SET admin=1 WHERE login='ana'")
         c, h = self.cliente(), self.com(self.token())
         self.srv.TETO_DESCOMPACTADO = 1024 * 1024
         meta = quote(json.dumps({'id': 'x', 'nome': 'x.csv', 'caminho': 'x.csv', 'competencias': ['2026-10'], 'tamanhoOriginal': 10}))

@@ -11,7 +11,7 @@ export interface ExtratoGuardado {
   nome: string;
   caminho: string;
   competencias: string[];
-  bytes: Uint8Array;     // CSV original compactado (gzip)
+  bytes: Uint8Array;     // CSV enxuto (só as colunas usadas) compactado (gzip)
   tamanhoOriginal: number;
   importadoEm: string;
   versao?: string;       // online: identifica o conteúdo no servidor (cache)
@@ -43,9 +43,10 @@ function transacao<T>(modo: IDBTransactionMode, fazer: (loja: IDBObjectStore) =>
 
 export const compactar = (bytes: Uint8Array) => gzipSync(bytes, { level: 4 });
 
-/** Teto do extrato descompactado: o maior extrato real (OUT/2026) tem 53 MB. O servidor usa o mesmo
- *  teto (servidor/flask_app.py, TETO_DESCOMPACTADO). Protege contra um arquivo "bomba" vindo do servidor. */
-export const TETO_DESCOMPACTADO = 200 * 1024 * 1024;
+/** Teto do extrato descompactado. O extrato é guardado enxuto (src/core/enxugar.ts), mas um recorte
+ *  grande do Elasticnes precisa de folga. O servidor usa o mesmo teto (servidor/flask_app.py,
+ *  TETO_DESCOMPACTADO). Protege contra um arquivo "bomba" vindo do servidor. */
+export const TETO_DESCOMPACTADO = 400 * 1024 * 1024;
 const MB = 1024 * 1024;
 
 export class ErroTeto extends Error {}

@@ -154,6 +154,8 @@ const ETAPAS = [['leitura', 'Leitura do arquivo'], ['deduplicação', 'Deduplica
 interface Entrada { arquivo: File; caminho: string }
 
 function enviar(lista: FileList | File[] | Entrada[], daPasta = false) {
+  const cl = document.body.classList;
+  if (cl.contains('em-linha') && !cl.contains('admin')) { mostrarErro('Só um administrador pode importar bases. Você vê a base que eles enviaram ao servidor.'); return; }
   let entradas: Entrada[] = [...lista].map((x) => (x instanceof File ? { arquivo: x, caminho: x.webkitRelativePath || x.name } : x));
   // Numa pasta, só os CSV interessam (o resto é ignorado em silêncio).
   if (daPasta) entradas = entradas.filter((e) => /\.csv$/i.test(e.arquivo.name));
@@ -247,7 +249,7 @@ function desenharImportado(p: Pronto) {
     p.excluido ? `<div class="base"><div><b>${esc(p.excluido.caminho)} excluído da base</b><small>${p.excluido.competencias.length ? `Competência ${p.excluido.competencias.map(competenciaExibicao).join(', ')} saiu da base e da cópia guardada.` : 'Saiu da base e da cópia guardada.'}</small></div></div>` : '',
     p.perdidas.length ? `<div class="base aviso"><div><b>Competência ${p.perdidas.map(competenciaExibicao).join(', ')} saiu da base</b><small>Ela estava no mesmo arquivo de uma competência substituída. Importe-a de novo se precisar.</small></div></div>` : '',
   ].join('');
-  const excluir = (a: Pronto['arquivos'][number]) => `<button type="button" class="btn fantasma excluir" data-excluir="${esc(a.id)}" data-caminho="${esc(a.caminho)}" data-comps="${esc(a.competencias.map(competenciaExibicao).join(', '))}" aria-label="Excluir ${esc(a.caminho)} da base">Excluir</button>`;
+  const excluir = (a: Pronto['arquivos'][number]) => `<button type="button" class="btn fantasma excluir so-admin" data-excluir="${esc(a.id)}" data-caminho="${esc(a.caminho)}" data-comps="${esc(a.competencias.map(competenciaExibicao).join(', '))}" aria-label="Excluir ${esc(a.caminho)} da base">Excluir</button>`;
   $('listaBases').innerHTML = trocas + (p.repetidas.length ? p.repetidas.map((r) => `<div class="base aviso"><div><b>Competência ${esc(competenciaExibicao(r.comp))} em mais de um arquivo</b><small>${r.arquivos.map(esc).join(' · ')}. Se forem downloads do mesmo mês em dias diferentes, os registros que mudaram entram duas vezes. Importe só um arquivo por competência.</small></div></div>`).join('') : '')
     + p.arquivos.map((a) => a.duplicadas === a.linhas && a.linhas > 0
     ? `<div class="base aviso"><div><b>${esc(a.caminho)}</b><small>${compsTexto(a)} · mesmo conteúdo de um arquivo já carregado: ${fmt(a.duplicadas)} linhas ignoradas.</small></div>${excluir(a)}</div>`
@@ -855,7 +857,7 @@ worker.onmessage = (e: MessageEvent) => {
   else if (m.tipo === 'guardado') {
     estado.baseGuardada = m.erro ? '' : `${[...m.competencias].sort().map(competenciaExibicao).join(', ')} · ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB`;
     $('statusGuardado').textContent = m.erro
-      ? `Não foi possível guardar a base ${ONDE_GUARDA} (${m.erro}). Ela vale até fechar a página.`
+      ? `Não foi possível guardar a base ${ONDE_GUARDA} (${m.erro}). Ela vale até fechar a página${document.body.classList.contains('em-linha') ? ', e o resto da equipe continua vendo a base anterior' : ''}.`
       : `Guardada ${ONDE_GUARDA}: ${m.arquivos} arquivo${m.arquivos > 1 ? 's' : ''}, competência${m.competencias.length > 1 ? 's' : ''} ${m.competencias.map(competenciaExibicao).join(', ')}, ${(m.bytes / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB compactados. Volta sozinha ao abrir a página.`;
   }
   else if (m.tipo === 'painel' && m.id === estado.pedido) desenharPainel(m.painel, m.ms, m.anterior ?? null);

@@ -179,6 +179,10 @@ th>.ordenar.ativo{color:#12455a;font-weight:700}
 .kpi .delta{display:inline;font-size:inherit}
 /* ---------- Como usar (guia) ---------- */
 body:not(.em-linha) .so-online,body.em-linha .so-offline{display:none!important}
+/* Versão online: só administradores importam e excluem bases; os demais veem a base enviada por eles. */
+body.em-linha:not(.admin) .so-admin,body:not(.em-linha) .so-comum,body.admin .so-comum{display:none!important}
+.leitor{background:#eef5f8;border:1px solid #cfe1ea;border-radius:14px;padding:16px 18px;color:#13334c;font-size:14px;line-height:1.5}
+.leitor b{display:block;font-size:15px;margin-bottom:2px}
 .so-impressao{display:none}
 .guia{max-width:980px}
 .guia p,.guia li,.guia dd{line-height:1.6;font-size:14px}
