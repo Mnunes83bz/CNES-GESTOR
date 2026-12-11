@@ -96,6 +96,29 @@ async function carregar(arquivos: Fonte[], substituir = false, restaurado = fals
   // Competências de um arquivo trocado que não vieram no arquivo novo saem junto: avisar.
   const perdidas = [...new Set(trocados.flatMap((f) => f.competencias).filter((c) => !compsNovas.has(c)))].sort();
   guardados = [...mantidos, ...novos];
+  montarBase(novos, { substituidas, perdidas, restaurado, t0, tLeitura });
+  if (!restaurado) await guardarBase(novos);
+}
+
+/** Tira um arquivo só da base: refaz a base com os outros (já lidos, sem ler de novo) e apaga a cópia guardada dele. */
+async function excluirArquivo(id: string) {
+  const sai = guardados.find((f) => f.id === id);
+  if (!sai) { post({ tipo: 'erro', mensagem: 'esse arquivo já não está na base. Atualize a página.' }); return; }
+  const ficam = guardados.filter((f) => f !== sai);
+  // Apaga primeiro a cópia guardada: se o servidor recusar, a base da tela continua como estava.
+  try { await sincronizar([], new Set(ficam.map((f) => f.id))); } catch (err) {
+    post({ tipo: 'erro', mensagem: `o arquivo não foi excluído (${err instanceof Error ? err.message : String(err)})` }); return;
+  }
+  if (!ficam.length) { guardados = []; cabBase = []; todasBase = []; linhas = []; nomesArquivos = []; post({ tipo: 'limpo' }); return; }
+  guardados = ficam;
+  const t0 = performance.now();
+  montarBase([], { substituidas: [], perdidas: [], restaurado: false, t0, tLeitura: 0, excluido: { caminho: sai.caminho, competencias: sai.competencias } });
+  post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
+}
+
+/** Junta os arquivos da base atual (guardados), tira duplicatas, classifica e avisa a tela. */
+function montarBase(novos: Lido[], o: { substituidas: string[]; perdidas: string[]; restaurado: boolean; t0: number; tLeitura: number; excluido?: { caminho: string; competencias: string[] } }) {
+  const { substituidas, perdidas, restaurado, t0, tLeitura } = o;
 
   // União das colunas por nome normalizado e marcação de duplicatas por arquivo.
   passo('deduplicação', 0, 1);
@@ -114,7 +137,7 @@ async function carregar(arquivos: Fonte[], substituir = false, restaurado = fals
       if (vistas.has(k)) { dup++; continue; }
       vistas.add(k); todas.push(nova);
     }
-    return { nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: !restaurado && novos.includes(f) };
+    return { id: f.id, nome: f.nome, caminho: f.caminho, linhas: f.linhas.length, duplicadas: dup, competencias: f.competencias, semCompetencia: f.semCompetencia, competenciaNome: f.competenciaNome, novo: !restaurado && novos.includes(f) };
   });
   // Mesma competência em dois arquivos diferentes (ex.: o mesmo mês baixado em dias diferentes):
   // as linhas que mudaram entre um download e outro seriam contadas duas vezes.
@@ -150,11 +173,10 @@ async function carregar(arquivos: Fonte[], substituir = false, restaurado = fals
     competencias,
     config: { versao: cfg.versao, data: cfg.data, unidades: cfg.regional.length, regrasVinculo: Object.keys(cfg.vinculos).length },
     restaurado,
+    excluido: o.excluido,
     tempos: { leitura: Math.round(tLeitura), classificacao: Math.round(tClass), total: Math.round(performance.now() - t0) },
   });
   aquecer(linhas); // depois de avisar a tela: o usuário já vê o resultado enquanto isso roda
-  if (!restaurado) await guardarBase(novos);
-
 }
 
 /** Guarda no navegador os arquivos da base atual, para ela voltar ao reabrir a página. */
@@ -453,6 +475,8 @@ self.onmessage = async (e: MessageEvent) => {
       post({ tipo: 'restaurando', arquivos: gs.length });
       await carregar(gs.map((g) => ({ nome: g.nome, caminho: g.caminho, tamanho: g.tamanhoOriginal, guardado: g, bytes: async () => descompactar(g.bytes, `O arquivo guardado ${g.caminho}`) })), true, true);
       post({ tipo: 'guardado', ...(await resumoGuardado()), ms: 0 });
+    } else if (m.tipo === 'excluirArquivo') {
+      await excluirArquivo(String(m.id));
     } else if (m.tipo === 'limpar') {
       try { await apagarTudo(); } catch (err) {
         if (ONDE_GUARDA !== 'neste navegador') { post({ tipo: 'erro', mensagem: `a base não foi apagada (${err instanceof Error ? err.message : String(err)})` }); return; }
