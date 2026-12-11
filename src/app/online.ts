@@ -5,6 +5,7 @@
 const COMPARTILHADAS = new Set([
   'cnesGestor.regional.v1', 'cnesGestor.regras.v1', 'cnesGestor.regras.backup.v1',
   'cnesGestor.modelos.v1', 'cnesGestor.logo.v1', 'cnesGestor.rede.v1', 'cnesGestor.rede.backup.v1',
+  'cnesGestor.padroes.v1', 'cnesGestor.padroes.backup.v1',
 ]);
 
 declare const SERVIDOR: string;

@@ -11,6 +11,7 @@ import { naRede, processar, type Linha } from '../core/processar';
 import { csvEnxuto } from '../core/enxugar';
 import { apagarTudo, compactar, definirCredencial, descompactar, listarGuardados, ONDE_GUARDA, sincronizar, type ExtratoGuardado } from './guardar';
 import { abasComparacao, abasEvolucao, compararCompetencias, serieEvolucao, type FiltroEvolucao } from '../core/evolucao';
+import { limparPadroes, redistribuir, ROTULO_REFERENCIA, type Referencia } from '../core/redistribuicao';
 import { aplicarRegras, cboRevisado, codigoEquipe, compararClassificacao, diagnostico, importarRegras, linhasDoGrupo, NOME_TIPO_REGRA, regraAlcanca, type GrupoPendencia, type Regra } from '../core/regras';
 
 let cfg: Config = CONFIG_PADRAO;
@@ -461,6 +462,40 @@ function exportarComparacao(escopo: Escopo, a: string, b: string, f: FiltroEvolu
   return { bytes: gerarXlsx(abasComparacao(c, contexto)), nome: `comparacao_${c.a}_${c.b}_${norm(nomeEscopo(escopo)).replace(/[^a-z0-9]+/g, '-')}.xlsx` };
 }
 
+// ---------- redistribuição ----------
+interface PedidoRed { escopo: Escopo; comp: string; situacao?: string; referencia: Referencia; gtir: unknown; descartadas?: string[] }
+const opcoesRed = (m: PedidoRed) => ({ situacao: m.situacao, referencia: m.referencia, gtir: limparPadroes(m.gtir) ?? { itens: [], validado: false }, descartadas: m.descartadas ?? [] });
+function exportarRedistribuicao(m: PedidoRed & { aceitas: string[]; info: string; carimbo: Record<string, string> }) {
+  const o = opcoesRed(m);
+  const r = redistribuir(linhasDoEscopo(linhas, m.escopo, m.comp, cfg), o);
+  const p = r.padrao;
+  const cats = Object.keys(p?.categorias ?? {}) as Linha['cat'][];
+  const rot = (c: string) => ROTULO_CAT[c] ?? c;
+  const aceitas = new Set(m.aceitas ?? []);
+  const sit = { abaixo: 'Abaixo', ok: 'No padrão', acima: 'Acima', misto: 'Sobra e falta' } as const;
+  const regua = p ? `${ROTULO_REFERENCIA[m.referencia]}: ${cats.map((c) => `${p.categorias[c]} ${rot(c).toLowerCase()}`).join(', ')}${p.chMin ? ` · carga mínima ${p.chMin}h` : ''}${p.chMax ? ` · máxima ${p.chMax}h` : ''}${m.referencia === 'gtir' ? (o.gtir.validado ? ' (validado pela GTIR)' : ' (A VALIDAR PELA GTIR)') : ''}` : 'sem padrão';
+  const ctxTxt = `${nomeEscopo(m.escopo)} · competência ${competenciaExibicao(m.comp)} · ${r.situacao} · ${regua}`;
+  const bytes = gerarXlsx([
+    { nome: 'Sugestões', titulo: `Sugestões de remanejamento · ${r.situacao}`, contexto: `${ctxTxt} · a ferramenta só sugere, a decisão é da gestão · contém nomes e CNS`,
+      cabecalho: ['#', 'Decisão', 'Profissional', 'CNS', 'Categoria', 'Carga (h)', 'Vínculo', 'Código do vínculo', 'Aviso', 'De: equipe', 'De: INE/unidade', 'De: regional', 'Para: equipe', 'Para: unidade', 'Para: regional', 'Mesma regional', 'Origem antes', 'Origem depois', 'Destino antes', 'Destino depois', 'Padrão da categoria'],
+      linhas: r.sugestoes.map((s, i) => [i + 1, aceitas.has(s.id) ? 'Levar adiante' : 'Para avaliar', s.prof, s.cns, rot(s.cat), s.ch, s.vin, s.vinRaw, s.aviso, s.deEquipe, s.deUnidade, s.deRegional, s.paraEquipe, s.paraUnidade, s.paraRegional, s.mesmaRegional ? 'Sim' : 'Não', s.deAntes, s.deAntes - 1, s.paraAntes, s.paraAntes + 1, p?.categorias[s.cat] ?? '']) },
+    { nome: 'Equipes x padrão', titulo: `Equipes × padrão · ${r.situacao}`, contexto: ctxTxt,
+      cabecalho: ['Equipe', 'INE', 'CNES', 'Unidade', 'Regional', ...cats.flatMap((c) => [`${rot(c)} (presentes)`, `${rot(c)} (diferença)`]), 'Carga total (h)', 'Membros', 'Vagas em falta', 'Profissionais a mais', 'Situação'],
+      linhas: r.equipes.map((e) => [e.equipe, e.ine, e.cnes, e.unidade, e.regional, ...cats.flatMap((c) => [e.n[c] ?? 0, e.d[c] ?? 0]), e.ch, e.membros, e.falta, e.sobra, sit[e.situacao]]) },
+    { nome: 'Saldo por regional', titulo: `Onde sobra e onde falta · ${r.situacao}`, contexto: ctxTxt,
+      cabecalho: ['Regional', 'Equipes', 'Equipes abaixo', ...cats.flatMap((c) => [`${rot(c)}: sobra`, `${rot(c)}: falta`])],
+      linhas: r.regionais.map((g) => [g.regional, g.equipes, g.abaixo, ...cats.flatMap((c) => [g.porCat[c]?.sobra ?? 0, g.porCat[c]?.falta ?? 0])]) },
+    { nome: 'Sobre', titulo: 'Como esta análise foi feita', contexto: 'Informações para conferir e refazer o resultado', cabecalho: ['Item', 'Valor'], linhas: [
+      ['Régua', regua], ['Padrão da rede', m.info], ['Equipes analisadas', r.equipes.length],
+      ['Equipes abaixo do padrão', `${r.antes.abaixo} → ${r.depois.abaixo} com as sugestões`], ['Vagas em falta', `${r.antes.vagas} → ${r.depois.vagas} com as sugestões`],
+      ['Ainda faltam', r.semSobra.map(([c, n]) => `${n} ${rot(c).toLowerCase()}`).join(', ') || '—'], ['Sugestões descartadas na tela', o.descartadas.length],
+      ['Como as sugestões são escolhidas', 'Mesmo tipo de equipe e mesma categoria; a origem não fica abaixo do padrão nem da carga mínima; prefere a mesma regional e servidor; residente, estagiário e bolsista não entram; quem está em mais de uma equipe não é sugerido.'],
+      ['Arquivos de origem', nomesArquivos.join(', ')], ...Object.entries(m.carimbo ?? {}),
+    ] },
+  ]);
+  return { bytes, nome: `redistribuicao_${norm(r.situacao).replace(/[^a-z0-9]+/g, '-')}_${m.comp}.xlsx` };
+}
+
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
@@ -597,6 +632,11 @@ self.onmessage = async (e: MessageEvent) => {
       post({ tipo: 'comparacao', id: m.id, comparacao: compararCompetencias(recorteTodas(m.escopo as Escopo), linhas, m.a, m.b, m.filtro ?? {}), ms: Math.round(performance.now() - t) });
     } else if (m.tipo === 'exportarEvolucao' || m.tipo === 'exportarComparacao') {
       const { bytes, nome } = m.tipo === 'exportarEvolucao' ? exportarEvolucao(m.escopo as Escopo, m.filtro ?? {}) : exportarComparacao(m.escopo as Escopo, m.a, m.b, m.filtro ?? {});
+      (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
+    } else if (m.tipo === 'redistribuicao') {
+      post({ tipo: 'redistribuicao', id: m.id, resultado: redistribuir(linhasDoEscopo(linhas, m.escopo as Escopo, m.comp, cfg), opcoesRed(m)) });
+    } else if (m.tipo === 'exportarRedistribuicao') {
+      const { bytes, nome } = exportarRedistribuicao(m);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'exportarEquipes') {
       const { bytes, nome } = exportarEquipes(m.escopo as Escopo, m.comp, m.filtro);

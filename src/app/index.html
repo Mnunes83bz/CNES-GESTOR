@@ -28,6 +28,7 @@
     <button type="button" data-pagina="profissionais"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>Profissionais</span><span class="contador oculto" id="contadorProf"></span></button>
     <button type="button" data-pagina="relatorios"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h18v18H3zM3 9h18M9 9v12"/></svg>Relatórios</span></button>
     <button type="button" data-pagina="evolucao"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 20h18M4 16l5-6 4 3 7-8"/></svg>Evolução</span></button>
+    <button type="button" data-pagina="redistribuicao"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h13M13 3l4 4-4 4M20 17H7M11 13l-4 4 4 4"/></svg>Redistribuição</span></button>
     <p class="grupo">Dados e regras</p>
     <button type="button" data-pagina="importar"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>Importar e processar</span></button>
     <button type="button" data-pagina="diagnostico"><span class="r"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></svg>Diagnóstico</span><span class="contador oculto" id="contadorDiag"></span></button>
@@ -255,6 +256,60 @@
   </div>
 </section>
 
+<!-- REDISTRIBUIÇÃO -->
+<section id="pagRedistribuicao" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+  <div class="cabecalho"><div><h1>Redistribuição</h1><p class="sub" id="rdSub">Nenhuma base carregada</p></div></div>
+  <div class="vazio" id="rdVazio">Nenhuma base processada ainda. Vá em <b>Importar e processar</b> para começar.</div>
+  <div id="rdConteudo" class="oculto" style="display:flex;flex-direction:column;gap:16px">
+    <div class="cartao filtros">
+      <label>Comparar com<select id="rdRef"><option value="gtir">Padrão da rede (GTIR)</option><option value="portaria">Mínimo da portaria</option><option value="mediana">Mediana da rede</option></select></label>
+      <label>Tipo de equipe<select id="rdSituacao"></select></label>
+      <button type="button" class="btn fantasma" id="rdVerPadrao">Ver o padrão</button>
+      <span style="flex:1"></span>
+      <button type="button" class="btn claro" id="rdXlsx" disabled>Exportar XLSX</button>
+      <button type="button" class="btn" id="rdPdf" disabled>Exportar PDF</button>
+    </div>
+    <div class="aviso-ev oculto" id="rdAviso" role="status"></div>
+    <div class="vazio oculto" id="rdSemPadrao"></div>
+    <div id="rdResultado" style="display:flex;flex-direction:column;gap:16px">
+      <section class="kpis" id="rdKpis" aria-label="Resumo"></section>
+      <section class="cartao" style="padding-top:6px">
+        <div class="abas" id="rdAbas" role="tablist">
+          <button type="button" role="tab" data-aba="equipes" aria-selected="true" aria-controls="rdPEquipes">1 · Equipes × padrão</button>
+          <button type="button" role="tab" data-aba="regional" aria-selected="false" aria-controls="rdPRegional">2 · Onde sobra e onde falta</button>
+          <button type="button" role="tab" data-aba="sugestoes" aria-selected="false" aria-controls="rdPSugestoes">3 · Sugestões de remanejamento <span class="rd-n" id="rdNSug"></span></button>
+        </div>
+        <div id="rdPEquipes" role="tabpanel" class="rd-painel">
+          <div id="rdFaixaCaixa"><h2>Carga horária total por equipe</h2><p class="sub" id="rdFaixaSub"></p><div class="rd-faixa" id="rdFaixa"></div></div>
+          <div><h2>Composição por categoria</h2><p class="sub">Presentes / padrão. Só contam as categorias do padrão; a carga também conta quando o padrão tem faixa. Clique no nome da equipe para ver quem está nela.</p>
+            <div class="rd-legenda"><span><i class="baixo"></i>Abaixo</span><span><i class="ok"></i>No padrão</span><span><i class="alto"></i>Acima</span><span><span class="rd-selo misto">Sobra e falta</span> tem gente a mais numa categoria e a menos em outra</span></div>
+            <div class="tabela-caixa" style="max-height:620px;overflow:auto"><table id="rdTabela"></table></div></div>
+        </div>
+        <div id="rdPRegional" role="tabpanel" class="rd-painel oculto">
+          <div class="rd-grade2">
+            <div><h2>Saldo por regional e categoria</h2><p class="sub">Soma das sobras (+) e das faltas (−) das equipes de cada regional.</p><div class="tabela-caixa"><table id="rdRegional" class="rd-saldo"></table></div></div>
+            <div><h2>Unidades que se completam</h2><p class="sub">Onde uma unidade tem sobra exatamente do que falta em outra (pelas sugestões).</p><div id="rdPares"></div></div>
+          </div>
+        </div>
+        <div id="rdPSugestoes" role="tabpanel" class="rd-painel oculto">
+          <div class="rd-antesdepois" id="rdAntesDepois"></div>
+          <p class="sub" style="margin:0">Cada sugestão move um profissional da mesma categoria entre equipes do mesmo tipo, sem deixar a equipe de origem abaixo do padrão. Marque <b>✓</b> o que levar adiante; <b>✕</b> descarta e procura outra pessoa. Nada muda no CNES.</p>
+          <p class="sub oculto" id="rdDescartadas" style="margin:0"></p>
+          <div id="rdSugestoes"></div>
+          <details class="rd-regras"><summary>Como as sugestões são escolhidas</summary><ol>
+            <li>Só entre equipes do <b>mesmo tipo</b> e da <b>mesma categoria</b> (CBO) que falta.</li>
+            <li>A equipe de origem <b>nunca fica abaixo do padrão</b>, nem abaixo da carga mínima, se houver.</li>
+            <li>Prefere a <b>mesma regional</b>, depois a equipe com mais sobra.</li>
+            <li>Prefere <b>servidor</b>. Contrato, intermediado e RPA aparecem com o aviso “depende do contrato”. Residente, estagiário e bolsista não entram.</li>
+            <li>Não sugere quem está em <b>mais de uma equipe</b> no recorte.</li>
+          </ol></details>
+        </div>
+      </section>
+      <p class="rodape" id="rdRodape"></p>
+    </div>
+  </div>
+</section>
+
 <!-- DIAGNÓSTICO -->
 <section id="pagDiagnostico" class="oculto" style="display:flex;flex-direction:column;gap:20px">
   <div class="cabecalho">
@@ -341,6 +396,22 @@
     <div class="tabela-caixa" style="max-height:520px;overflow:auto"><table id="cfTabela"></table></div>
     <p class="sub" id="cfTabelaNota" style="font-size:12px;margin:10px 0 0"></p>
   </section>
+  <section class="cartao" id="cfPadroes">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px">
+      <div><h2>Padrão da rede por tipo de equipe</h2><p class="sub" style="margin:4px 0 0">Composição que a tela Redistribuição usa como régua. Quantos profissionais de cada categoria a equipe deve ter e, se quiser, a faixa de carga total. Categoria em branco não conta.</p></div>
+      <span id="cfPdStatus"></span>
+    </div>
+    <div class="tabela-caixa" style="margin-top:12px"><table id="cfPdTabela" class="rd-editor"></table></div>
+    <div class="filtros so-admin" style="padding:12px 0 0">
+      <label>Adicionar tipo de equipe<select id="cfPdNovo"></select></label>
+      <button type="button" class="btn fantasma" id="cfPdAdicionar">Adicionar</button>
+      <label style="flex-direction:row;align-items:center;gap:8px;min-width:0;min-height:44px"><input type="checkbox" id="cfPdValidado"> Validado pela GTIR</label>
+      <label id="cfPdPorRot">Validado por<input type="text" id="cfPdPor" maxlength="80" placeholder="Ex.: reunião da GTIR de 15/12/2026"></label>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px" class="so-admin"><button type="button" class="btn" id="cfPdSalvar" disabled>Salvar padrão</button><button type="button" class="btn fantasma" id="cfPdExemplo">Voltar ao exemplo</button><button type="button" class="btn fantasma oculto" id="cfPdDesfazer">Desfazer última alteração</button></div>
+    <p class="sub so-online" style="margin:10px 0 0;font-size:12px">Vale para toda a equipe. Só administradores mudam o padrão.</p>
+    <p class="sub oculto" id="cfPdAviso" role="status" style="margin:8px 0 0"></p>
+  </section>
   <div class="linha2">
     <section class="cartao" style="flex:1 1 320px">
       <h2>Logotipo</h2>
@@ -351,7 +422,7 @@
     </section>
     <section class="cartao" style="flex:1 1 320px">
       <h2>Cópia de segurança</h2>
-      <p class="sub">Um arquivo .json com a Regional_TAB, as regras da GTIR, os modelos de relatório, o logotipo e o recorte. Serve para levar a configuração a outro computador ou guardar antes de mudar algo. Não leva os extratos, nem nomes ou CNS.</p>
+      <p class="sub">Um arquivo .json com a Regional_TAB, as regras da GTIR, o padrão da rede, os modelos de relatório, o logotipo e o recorte. Serve para levar a configuração a outro computador ou guardar antes de mudar algo. Não leva os extratos, nem nomes ou CNS.</p>
       <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn" id="cfExportar">Exportar configurações</button><button type="button" class="btn claro" id="cfImportar">Restaurar de um arquivo</button><button type="button" class="btn fantasma oculto" id="cfDesfazerCopia">Desfazer a última restauração</button></div>
       <input type="file" id="cfEntradaCopia" accept=".json,application/json" hidden>
     </section>
@@ -446,8 +517,9 @@
         <tr><td><button type="button" class="link" data-ir="profissionais">Profissionais</button></td><td>Buscar alguém pelo nome ou pelo CNS (pelo menos 4 dígitos), ver vínculos e carga. Alertas: mais de 60h em equipes da APS, ou mais de 168h somando todos os vínculos.</td></tr>
         <tr><td><button type="button" class="link" data-ir="relatorios">Relatórios</button></td><td>Montar tabelas cruzadas (ex.: profissionais por regional e categoria). Comece por um <b>modelo pronto</b> e ajuste. Clique num número para ver os registros por trás dele. Em “Competências”, escolha “Todas as importadas” para comparar meses.</td></tr>
         <tr><td><button type="button" class="link" data-ir="evolucao">Evolução</button></td><td>Ver os números <b>mês a mês</b> em gráficos (profissionais, carga horária, equipes completas) e <b>comparar duas competências</b>: quem entrou, quem saiu, quem mudou de unidade ou carga e quais equipes mudaram de situação.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="redistribuicao">Redistribuição</button></td><td>Comparar cada equipe com o <b>padrão da rede</b> (ou o mínimo da portaria), ver em que regional <b>sobra e falta</b> gente de cada categoria e receber <b>sugestões de remanejamento</b> “de → para”, exportáveis em XLSX e PDF. A ferramenta só sugere: a decisão é da gestão. O padrão se ajusta em Configurações.</td></tr>
         <tr><td><button type="button" class="link" data-ir="diagnostico">Diagnóstico</button></td><td>Ver o que ainda não tem classificação (vínculos, CBO, tipos de equipe) e as <b>regras da GTIR</b> já criadas.</td></tr>
-        <tr><td><button type="button" class="link" data-ir="configuracoes">Configurações</button></td><td>Recorte da rede, tabelas em uso, logotipo dos relatórios e cópia de segurança das configurações.</td></tr>
+        <tr><td><button type="button" class="link" data-ir="configuracoes">Configurações</button></td><td>Recorte da rede, tabelas em uso, padrão da rede por tipo de equipe, logotipo dos relatórios e cópia de segurança das configurações.</td></tr>
       </tbody>
     </table>
   </section>
@@ -483,8 +555,8 @@
   <section class="cartao guia-parte" id="guiaExportar">
     <h2><span class="guia-num">7</span>Exportar XLSX e PDF</h2>
     <ul class="guia-passos">
-      <li><b>XLSX (Excel)</b>: o botão <span class="tecla">Exportar XLSX</span> está em Equipes, Profissionais, Unidades, Relatórios, Evolução e Diagnóstico. Ele exporta <b>o que está na tela</b>, com o modo, o município, a competência e os filtros escolhidos.</li>
-      <li><b>PDF</b>: em Relatórios, clique em <span class="tecla">PDF</span>. Abre a janela de impressão: em “Destino”, escolha <b>Salvar como PDF</b>.</li>
+      <li><b>XLSX (Excel)</b>: o botão <span class="tecla">Exportar XLSX</span> está em Equipes, Profissionais, Unidades, Relatórios, Evolução, Redistribuição e Diagnóstico. Ele exporta <b>o que está na tela</b>, com o modo, o município, a competência e os filtros escolhidos.</li>
+      <li><b>PDF</b>: em Relatórios (botão <span class="tecla">PDF</span>) e em Redistribuição (<span class="tecla">Exportar PDF</span>). Abre a janela de impressão: em “Destino”, escolha <b>Salvar como PDF</b>.</li>
       <li>O <b>logotipo</b> do cabeçalho do PDF e do XLSX se escolhe em Configurações.</li>
     </ul>
     <div class="guia-dica atencao">A caixa “Incluir a lista de profissionais (nomes e CNS)” põe <b>dados pessoais</b> no arquivo. Marque só quando o relatório precisar dos nomes.</div>
