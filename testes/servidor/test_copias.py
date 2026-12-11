@@ -113,3 +113,16 @@ class Copias(Base):
             with self.assertRaises(SystemExit):
                 self.srv.restaurar(arq)
         self.assertEqual(self.srv.BANCO.read_bytes(), antes)
+
+
+class MesmoMinuto(Copias):
+    def test_duas_copias_no_mesmo_minuto_nao_se_apagam(self):
+        with mock.patch.object(self.srv, 'hoje_local', return_value=datetime(2026, 12, 11, 9, 30, 15, tzinfo=self.srv.FUSO)):
+            a = self.srv.fazer_copia(com_hora=True)
+            b = self.srv.fazer_copia(com_hora=True)
+        self.assertEqual(a, 'copia-2026-12-11-0930.sqlite3.gz')
+        self.assertEqual(b, 'copia-2026-12-11-093015.sqlite3.gz')
+        nomes = [n for n, _ in self.srv.lista_copias()]
+        self.assertIn(a, nomes)
+        self.assertIn(b, nomes)
+        self.assertEqual(nomes[0], b)  # a com segundos é a mais nova

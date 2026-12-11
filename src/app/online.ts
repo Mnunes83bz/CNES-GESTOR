@@ -47,6 +47,15 @@ const ESTILO = `
 .conta button{background:transparent;border:1px solid #4d7290;color:#c9dbe4;border-radius:6px;padding:4px 8px;font-size:12px;min-height:32px}
 .conta button:hover{background:#1b4562;color:#fff}
 .aviso-nuvem{position:fixed;right:16px;bottom:16px;max-width:360px;background:#fff7e6;border:1px solid #f1d39a;color:#5c3b00;border-radius:10px;padding:12px 14px;font-size:13px;z-index:60}
+.pilha-avisos{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:60;max-width:380px}
+.pilha-avisos .aviso-nuvem{position:static;max-width:none}.aviso-nuvem.urgente{background:#fde7e5;border-color:#f3b4ad;color:#7a1d14}
+.conta .site{display:block;text-align:left;border:0;background:none;padding:2px 0;min-height:0;color:#a9c3d0;font-size:12px;cursor:pointer}
+.conta .site b{font-size:12px}.conta .site.nv-alerta,.conta .site.nv-alerta b{color:#ffd27a}.conta .site.nv-urgente,.conta .site.nv-urgente b{color:#ffb1a8}
+.dlg-equipe .estado-site{border-radius:12px;padding:16px;margin:4px 0 12px;font-size:15px;background:#e3f4ec;border:1px solid #a8d8c0;color:#17603f}
+.dlg-equipe .estado-site.nv-alerta{background:#fff3d6;border-color:#f1d39a;color:#5c3b00}.dlg-equipe .estado-site.nv-urgente{background:#fde7e5;border-color:#f3b4ad;color:#7a1d14}
+.dlg-equipe .estado-site.nv-neutro{background:#f5f8f7;border-color:#d6e3df;color:#13334c}.dlg-equipe .estado-site small{display:block;margin-top:6px;font-size:12px;opacity:.9}
+.dlg-equipe ol.passos{margin:4px 0 12px;padding-left:22px;line-height:1.7;font-size:14px}.dlg-equipe a{color:#1d6f7f}
+.dlg-equipe tr.desfeita td{background:#f5f8f7}
 dialog.dlg-equipe{border:0;border-radius:16px;padding:24px;width:min(1040px,96vw);max-height:92vh}
 dialog.dlg-equipe::backdrop{background:rgba(19,51,76,.5)}
 .dlg-equipe h2{margin:0 0 4px;color:#13334c}.dlg-equipe h3{margin:18px 0 8px;font-size:15px;color:#13334c}.dlg-equipe table{min-width:0;margin:8px 0}
@@ -132,7 +141,7 @@ function pedirNovaSenha(obrigatoria: boolean): Promise<void> {
 // ---------------------------------------------------------------- configurações compartilhadas
 
 function avisar(texto: string) {
-  let a = document.querySelector<HTMLDivElement>('.aviso-nuvem');
+  let a = document.querySelector<HTMLDivElement>('body > .aviso-nuvem');
   if (!a) { a = document.createElement('div'); a.className = 'aviso-nuvem'; a.setAttribute('role', 'status'); document.body.append(a); }
   a.textContent = texto;
   clearTimeout(Number(a.dataset.t));
@@ -188,14 +197,63 @@ function montarConta(u: Usuario) {
   const rodape = document.querySelector('.rodape-lateral');
   const div = document.createElement('div');
   div.className = 'conta';
-  div.innerHTML = `<span>Conectado como</span><b>${esc(u.nome)}</b><div class="acoes">
+  div.innerHTML = `<span>Conectado como</span><b>${esc(u.nome)}</b>${u.admin ? '<button type="button" class="site" data-site hidden></button>' : ''}<div class="acoes">
     ${u.admin ? '<button type="button" data-equipe>Equipe</button>' : ''}
     <button type="button" data-senha>Trocar senha</button><button type="button" data-sair>Sair</button></div>`;
   rodape ? rodape.before(div) : document.querySelector('.lateral')?.append(div);
   div.querySelector('[data-sair]')!.addEventListener('click', sair);
   div.querySelector('[data-senha]')!.addEventListener('click', () => void pedirNovaSenha(false));
   div.querySelector('[data-equipe]')?.addEventListener('click', () => void abrirEquipe(u));
-  if (u.admin) void lembrarCopia(u);
+  div.querySelector('[data-site]')?.addEventListener('click', () => void abrirEquipe(u, 'site'));
+  if (u.admin) { void avisarRenovacao(u); void lembrarCopia(u); }
+}
+
+// ---------------------------------------------------------------- renovação do site
+
+interface Renovacao { expira: string | null; dias: number | null; fonte: 'pythonanywhere' | 'informada' | null; api: string; renovadoEm: string | null; renovadoPor: string | null; avisarDias: number; painel: string }
+const dataDia = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR');
+/** Cor do aviso: urgente a 3 dias do fim (ou já vencido), alerta dentro do prazo de aviso, neutro quando a data é desconhecida. */
+const nivelRenovacao = (r: Renovacao) => r.dias === null ? 'nv-neutro' : r.dias <= 3 ? 'nv-urgente' : r.dias <= r.avisarDias ? 'nv-alerta' : '';
+const faltam = (dias: number) => dias < 0 ? `venceu há ${-dias} dia${dias === -1 ? '' : 's'}` : dias === 0 ? 'vence hoje' : `falta${dias === 1 ? '' : 'm'} ${dias} dia${dias === 1 ? '' : 's'}`;
+
+/** Linha "Site no ar até…" na barra lateral do administrador. */
+function mostrarRenovacao(r: Renovacao) {
+  const b = document.querySelector<HTMLButtonElement>('.conta [data-site]');
+  if (!b) return;
+  b.hidden = false;
+  b.className = `site ${nivelRenovacao(r)}`.trim();
+  b.innerHTML = r.expira ? `Site no ar até <b>${dataDia(r.expira)}</b> · ${faltam(r.dias!)}` : 'Site no ar até: <b>informe a renovação</b>';
+  b.title = 'Ver como renovar o site no PythonAnywhere';
+}
+
+/** Avisa o administrador, ao entrar, quando o site está perto de sair do ar (ou a data é desconhecida). */
+async function avisarRenovacao(u: Usuario) {
+  let r: Renovacao;
+  try { r = await api<Renovacao>('/renovacao'); } catch { return; }
+  mostrarRenovacao(r);
+  if (r.dias !== null && r.dias > r.avisarDias) return;
+  const texto = r.dias === null
+    ? 'Para avisar antes de o site sair do ar, a ferramenta precisa saber quando ele foi renovado no PythonAnywhere pela última vez.'
+    : `<b>O site sai do ar ${r.dias <= 0 ? (r.dias === 0 ? 'hoje' : 'a qualquer momento: a data já passou') : `em ${r.dias} dia${r.dias === 1 ? '' : 's'}`}</b> (${dataDia(r.expira!)}) se ninguém renovar no PythonAnywhere. Leva um clique: aba Web → “Run until 1 month from today”.`;
+  const a = avisoFixo(`${texto}<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"><button class="btn" type="button" data-como>Como renovar</button>
+    <button class="btn fantasma" type="button" data-renovei>Renovei hoje</button><button class="btn fantasma" type="button" data-depois>Depois</button></div>`, nivelRenovacao(r) === 'nv-urgente' ? 'urgente' : '');
+  a.querySelector('[data-como]')!.addEventListener('click', () => { a.remove(); void abrirEquipe(u, 'site'); });
+  a.querySelector('[data-depois]')!.addEventListener('click', () => a.remove());
+  a.querySelector('[data-renovei]')!.addEventListener('click', async () => {
+    try { mostrarRenovacao(await api<Renovacao>('/renovacao', 'POST', {})); a.remove(); }
+    catch (err) { avisar((err as Error).message); }
+  });
+}
+
+/** Aviso que fica no canto até a pessoa responder. Vários ficam empilhados. */
+function avisoFixo(html: string, classe = ''): HTMLDivElement {
+  let pilha = document.querySelector<HTMLDivElement>('.pilha-avisos');
+  if (!pilha) { pilha = document.createElement('div'); pilha.className = 'pilha-avisos'; document.body.append(pilha); }
+  const a = document.createElement('div');
+  a.className = `aviso-nuvem ${classe}`.trim(); a.setAttribute('role', 'status');
+  a.innerHTML = html;
+  pilha.append(a);
+  return a;
 }
 
 /** Lembra o administrador de baixar uma cópia de segurança para o computador, se faz tempo. */
@@ -204,11 +262,8 @@ async function lembrarCopia(u: Usuario) {
   try { ({ ultimaBaixada: ultima } = await api<Copias>('/copias')); } catch { return; }
   const dias = diasDesde(ultima);
   if (dias < LEMBRAR_DIAS) return;
-  const a = document.createElement('div');
-  a.className = 'aviso-nuvem'; a.setAttribute('role', 'status');
-  a.innerHTML = `${ultima ? `Faz ${dias} dias que ninguém baixa uma cópia de segurança para o computador.` : 'Ninguém baixou ainda uma cópia de segurança para o computador.'}
-    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" type="button" data-ver>Ver cópias</button><button class="btn fantasma" type="button" data-depois>Depois</button></div>`;
-  document.body.append(a);
+  const a = avisoFixo(`${ultima ? `Faz ${dias} dias que ninguém baixa uma cópia de segurança para o computador.` : 'Ninguém baixou ainda uma cópia de segurança para o computador.'}
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" type="button" data-ver>Ver cópias</button><button class="btn fantasma" type="button" data-depois>Depois</button></div>`);
   a.querySelector('[data-ver]')!.addEventListener('click', () => { a.remove(); void abrirEquipe(u, 'copias'); });
   a.querySelector('[data-depois]')!.addEventListener('click', () => a.remove());
 }
@@ -221,8 +276,10 @@ interface Registro { quando: string; login: string | null; acao: string; detalhe
 interface Copia { nome: string; quando: string; tamanho: number }
 interface Copias { copias: Copia[]; ultimaBaixada: string | null; dias: number; semanas: number; meses: number }
 
-type Aba = 'pessoas' | 'conectados' | 'acessos' | 'bloqueios' | 'copias';
-const ABAS: [Aba, string][] = [['pessoas', 'Pessoas'], ['conectados', 'Conectados agora'], ['acessos', 'Histórico de acessos'], ['bloqueios', 'Bloqueios'], ['copias', 'Cópias de segurança']];
+interface Alteracao { id: number; quando: string; login: string | null; chave: string; oque: string; resumo: string; desfaz: number | null; depois: number; atual: boolean }
+
+type Aba = 'pessoas' | 'conectados' | 'acessos' | 'alteracoes' | 'bloqueios' | 'copias' | 'site';
+const ABAS: [Aba, string][] = [['pessoas', 'Pessoas'], ['conectados', 'Conectados agora'], ['acessos', 'Histórico de acessos'], ['alteracoes', 'Alterações'], ['bloqueios', 'Bloqueios'], ['copias', 'Cópias de segurança'], ['site', 'Site no ar']];
 /** Depois de quantos dias sem baixar uma cópia para o computador a ferramenta lembra o administrador. */
 const LEMBRAR_DIAS = 7;
 const diasDesde = (s: string | null) => s ? Math.floor((Date.now() - new Date(s).getTime()) / 86400000) : Infinity;
@@ -245,6 +302,7 @@ const ROTULOS: Record<string, (d: string) => string> = {
   'alterou configuração': () => 'Alterou uma configuração', 'enviou extrato': (d) => `Enviou extrato ${d}`,
   'baixou extrato': (d) => `Baixou extrato ${d}`, 'fez cópia de segurança': () => 'Fez uma cópia de segurança',
   'baixou cópia de segurança': () => 'Baixou uma cópia de segurança', 'restaurou cópia de segurança': (d) => `Restaurou a cópia ${d}`, 'apagou extrato': (d) => `Apagou extrato ${d}`, 'apagou toda a base': () => 'Apagou toda a base',
+  'desfez alteração': (d) => `Desfez uma alteração (${d})`, 'renovou o site': (d) => `Informou que renovou o site em ${d.split('-').reverse().join('/')}`,
 };
 const TIPOS: Record<string, (a: string) => boolean> = {
   todos: () => true, entradas: (a) => a === 'entrou' || a === 'saiu', erros: (a) => a === 'login recusado',
@@ -262,7 +320,7 @@ async function abrirEquipe(eu: Usuario, abaInicial: Aba = 'pessoas') {
   let dlg = document.querySelector<HTMLDialogElement>('dialog.dlg-equipe');
   if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'dlg-equipe'; document.body.append(dlg); }
   const d = dlg;
-  let aba: Aba = abaInicial, aviso = '', filtroLogin = '', filtroTipo = 'todos';
+  let aba: Aba = abaInicial, aviso = '', filtroLogin = '', filtroTipo = 'todos', filtroChave = '';
   const data = (s: string | null) => s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
   const hora = (s: string) => new Date(s).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const selo = (txt: string, cor: string) => `<span class="selo ${cor}">${txt}</span>`;
@@ -351,15 +409,56 @@ async function abrirEquipe(eu: Usuario, abaInicial: Aba = 'pessoas') {
         <br><small>As cópias da lista abaixo ficam no próprio servidor. Baixe a mais recente pelo menos uma vez por semana e guarde numa pasta do seu computador, para o caso de a conta do PythonAnywhere ter algum problema.</small></div>
       <div class="linha" style="margin:8px 0"><button class="btn" type="button" data-copia-agora>Fazer uma cópia agora</button></div>
       ${copias.length ? `<div class="tabela-caixa rolar"><table><thead><tr><th>Cópia de</th><th>Tamanho</th><th></th></tr></thead><tbody>
-      ${copias.map((c, i) => `<tr><td>${/-\d{4}\.sqlite3/.test(c.nome) ? data(c.quando) : dia(c.quando)}${i === 0 ? ` ${selo('Mais recente', 'verde')}` : ''}</td><td>${kb(c.tamanho)}</td>
+      ${copias.map((c, i) => `<tr><td>${/-\d{4,6}\.sqlite3/.test(c.nome) ? data(c.quando) : dia(c.quando)}${i === 0 ? ` ${selo('Mais recente', 'verde')}` : ''}</td><td>${kb(c.tamanho)}</td>
         <td><button type="button" data-baixar-copia="${esc(c.nome)}">Baixar</button></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="vazio">Nenhuma cópia ainda.</p>'}
       <p class="sub">Para voltar a uma cópia, veja “Restaurar uma cópia de segurança” no guia do servidor (servidor/LEIAME.md).</p>`;
   };
 
+  const conteudoAlteracoes = async () => {
+    const { alteracoes, dias } = await api<{ alteracoes: Alteracao[]; dias: number }>('/alteracoes');
+    const tipos = [...new Map(alteracoes.map((a) => [a.chave, a.oque])).entries()];
+    const linhas = alteracoes.filter((a) => !filtroChave || a.chave === filtroChave);
+    const porId = new Map(alteracoes.map((a) => [a.id, a]));
+    const mudanca = (a: Alteracao) => {
+      if (!a.desfaz) return esc(a.resumo);
+      const alvo = porId.get(a.desfaz);
+      return `<b>Desfez</b> a alteração de ${alvo ? `${esc(alvo.login || '')} em ${data(alvo.quando)}` : 'uma data que já saiu do histórico'}<br><small>${esc(a.resumo)}</small>`;
+    };
+    return `<p class="sub">Cada mudança nas regras da GTIR, na Regional_TAB, no recorte da rede, nos modelos de relatório e no logotipo fica guardada aqui por ${dias} dias, com quem fez e quando. “Desfazer” volta aquela configuração para como estava antes da mudança, e o próprio desfazer também entra na lista.</p>
+      <div class="linha filtros"><label>O que mudou<select data-filtro="chave"><option value="">Tudo</option>${tipos.map(([k, t]) => `<option value="${esc(k)}"${k === filtroChave ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <p class="sub" style="margin:0 0 10px">${linhas.length} alteraç${linhas.length === 1 ? 'ão' : 'ões'}.</p></div>
+      ${linhas.length ? `<div class="tabela-caixa rolar"><table><thead><tr><th>Data e hora</th><th>Quem</th><th>O que</th><th>Mudança</th><th></th></tr></thead><tbody>
+      ${linhas.map((a) => `<tr${a.desfaz ? ' class="desfeita"' : ''}><td>${data(a.quando)}</td><td>${esc(a.login || '')}</td><td>${esc(a.oque)}${a.atual ? `<br>${selo('Valendo agora', 'verde')}` : ''}</td>
+        <td style="min-width:280px">${mudanca(a)}</td>
+        <td><button type="button" data-desfazer="${a.id}" data-depois="${a.depois}" data-oque="${esc(a.oque)}">Desfazer</button></td></tr>`).join('')}
+      </tbody></table></div>` : `<p class="vazio">${alteracoes.length ? 'Nada com esse filtro.' : 'Nenhuma alteração registrada ainda. As próximas mudanças nas regras e tabelas aparecem aqui.'}</p>`}`;
+  };
+
+  const conteudoSite = async () => {
+    const r = await api<Renovacao>('/renovacao');
+    mostrarRenovacao(r);
+    const nivel = nivelRenovacao(r);
+    const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+    const origem = r.fonte === 'pythonanywhere' ? 'Data lida agora do próprio PythonAnywhere.'
+      : r.fonte === 'informada' ? `Calculada pela última renovação informada aqui (${dataDia(r.renovadoEm!)}${r.renovadoPor ? `, por ${esc(r.renovadoPor)}` : ''}): um mês depois.`
+      : '';
+    return `<div class="estado-site ${nivel}">${r.expira
+      ? `O site fica no ar até <b>${dataDia(r.expira)}</b>: ${faltam(r.dias!)}.<small>${origem}</small>`
+      : '<b>Ainda não sei quando o site sai do ar.</b><small>Renove agora no PythonAnywhere e clique em “Renovei hoje”, ou informe abaixo a data da última renovação.</small>'}</div>
+      <h3>Como renovar (uma vez por mês)</h3>
+      <ol class="passos"><li>Abra o <a href="${esc(r.painel)}" target="_blank" rel="noopener noreferrer">painel do PythonAnywhere, aba Web</a> e entre com a conta do site.</li>
+      <li>Clique no botão <b>Run until 1 month from today</b>. O PythonAnywhere também manda um e-mail perto do fim do prazo.</li>
+      <li>Volte aqui e clique em <b>Renovei hoje</b>${r.fonte === 'pythonanywhere' ? ' (ou espere: a data é conferida no PythonAnywhere a cada hora)' : ''}.</li></ol>
+      <div class="linha"><button class="btn" type="button" data-renovei-hoje>Renovei hoje</button>
+      <form class="linha" data-renovei-em style="margin-left:12px"><label>Renovei em outro dia<input type="date" name="data" max="${hoje}" required></label><button class="btn fantasma" type="submit">Salvar data</button></form></div>
+      ${r.fonte !== 'pythonanywhere' ? `<h3>Para a data vir sozinha</h3><p class="sub">No PythonAnywhere, abra <b>Account → API token</b> e clique em <b>Create a new API token</b>. Depois, na aba Web, clique em <b>Reload</b>. A partir daí o servidor lê a data certa de expiração sem ninguém precisar informar.${r.api !== 'sem token' ? ` (Situação da consulta: ${esc(r.api)}.)` : ''}</p>` : ''}
+      <p class="sub">A partir de ${r.avisarDias} dias do fim, quem é administrador vê um aviso ao entrar.</p>`;
+  };
+
   const desenhar = async () => {
     let corpo = '';
-    try { corpo = await { pessoas: conteudoPessoas, conectados: conteudoConectados, acessos: conteudoAcessos, bloqueios: conteudoBloqueios, copias: conteudoCopias }[aba](); }
+    try { corpo = await { pessoas: conteudoPessoas, conectados: conteudoConectados, acessos: conteudoAcessos, alteracoes: conteudoAlteracoes, bloqueios: conteudoBloqueios, copias: conteudoCopias, site: conteudoSite }[aba](); }
     catch (err) { corpo = `<p class="dlg-erro">${esc((err as Error).message)}</p>`; }
     d.innerHTML = `
       <div class="topo"><div><h2>Equipe e acessos</h2><p class="sub" style="margin:0">Quem entra no CNES Gestor, de onde e quando.</p></div>
@@ -406,9 +505,33 @@ async function abrirEquipe(eu: Usuario, abaInicial: Aba = 'pessoas') {
       catch (err) { b.disabled = false; falhou(err); }
     }));
     d.querySelectorAll<HTMLSelectElement>('[data-filtro]').forEach((s) => s.addEventListener('change', () => {
-      if (s.dataset.filtro === 'login') filtroLogin = s.value; else filtroTipo = s.value;
+      if (s.dataset.filtro === 'login') filtroLogin = s.value; else if (s.dataset.filtro === 'chave') filtroChave = s.value; else filtroTipo = s.value;
       void desenhar();
     }));
+    d.querySelectorAll<HTMLButtonElement>('[data-desfazer]').forEach((b) => b.addEventListener('click', async () => {
+      const n = Number(b.dataset.depois);
+      const msg = `Voltar ${b.dataset.oque} para como estava antes desta alteração?`
+        + (n ? `\n\nAtenção: depois dela houve mais ${n} alteraç${n === 1 ? 'ão' : 'ões'} em ${b.dataset.oque}, que também ser${n === 1 ? 'á desfeita' : 'ão desfeitas'}.` : '')
+        + '\n\nO desfazer fica registrado e pode ser desfeito também. Quem estiver com a ferramenta aberta vê a mudança ao recarregar a página.';
+      if (!confirm(msg)) return;
+      b.disabled = true;
+      try {
+        await api(`/alteracoes/${b.dataset.desfazer}/desfazer`, 'POST');
+        await trazerConfig();
+        aviso = `<div class="senha">Pronto: ${esc(b.dataset.oque)} voltou a como estava. <button class="btn" type="button" data-recarregar>Recarregar a página para aplicar</button></div>`;
+        await desenhar();
+      } catch (err) { b.disabled = false; falhou(err); }
+    }));
+    d.querySelector<HTMLButtonElement>('[data-recarregar]')?.addEventListener('click', () => location.reload());
+    d.querySelector<HTMLButtonElement>('[data-renovei-hoje]')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
+      try { await api('/renovacao', 'POST', {}); aviso = ''; await desenhar(); } catch (err) { b.disabled = false; falhou(err); }
+    });
+    d.querySelector<HTMLFormElement>('[data-renovei-em]')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const dataInf = String(new FormData(e.target as HTMLFormElement).get('data'));
+      try { await api('/renovacao', 'POST', { data: dataInf }); aviso = ''; await desenhar(); } catch (err) { falhou(err); }
+    });
     d.querySelector<HTMLFormElement>('[data-novo]')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target as HTMLFormElement);

@@ -12,6 +12,7 @@ A tela fica no GitHub Pages e fala com este servidor por HTTPS, com um token de 
 Primeiro administrador:  python3 flask_app.py criar-admin <login> "<Nome>"
 Cópia de segurança agora:  python3 flask_app.py copia
 Voltar para uma cópia:     python3 flask_app.py restaurar backups/<arquivo>.sqlite3.gz
+Avisar que renovou o site: python3 flask_app.py renovei
 """
 from __future__ import annotations
 
@@ -124,6 +125,9 @@ CREATE TABLE IF NOT EXISTS sessoes (hash TEXT PRIMARY KEY, uid INTEGER NOT NULL,
   ip TEXT, criada REAL, visto REAL);
 CREATE TABLE IF NOT EXISTS tentativas (chave TEXT NOT NULL, quando REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS registro (quando TEXT NOT NULL, login TEXT, acao TEXT NOT NULL, detalhe TEXT, ip TEXT);
+CREATE TABLE IF NOT EXISTS alteracoes (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, login TEXT, chave TEXT NOT NULL,
+  antes TEXT, depois TEXT, resumo TEXT NOT NULL, desfaz INTEGER);
+CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL, atualizado_em TEXT NOT NULL, por TEXT);
 """
 
 # Colunas que entraram depois da primeira versão: num banco que já existe (o do PythonAnywhere),
@@ -558,16 +562,258 @@ def gravar_config(chave: str):
         abort(404)
     d = request.get_json(silent=True) or {}
     valor = d.get('valor')
+    if valor is not None and (not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024 or not config_valida(chave, valor)):
+        return jsonify(erro='Valor inválido.'), 400
+    mudou = salvar_config(chave, valor)
+    if mudou is not None and not chave.endswith('backup.v1'):
+        registrar('alterou configuração', chave)
+    return jsonify(ok=True)
+
+
+def salvar_config(chave: str, valor: str | None, desfaz: int | None = None) -> int | None:
+    """Grava (ou apaga, com None) uma configuração e guarda a alteração no histórico.
+    Devolve o id da alteração, ou None se o valor era o mesmo."""
+    r = db().execute('SELECT valor FROM config WHERE chave=?', (chave,)).fetchone()
+    antes = r['valor'] if r else None
+    if antes == valor:
+        return None
     if valor is None:
         db().execute('DELETE FROM config WHERE chave=?', (chave,))
     else:
-        if not isinstance(valor, str) or len(valor) > 8 * 1024 * 1024 or not config_valida(chave, valor):
-            return jsonify(erro='Valor inválido.'), 400
         db().execute('INSERT OR REPLACE INTO config VALUES (?,?,?,?)', (chave, valor, agora(), g.usuario['login']))
+    novo = None
+    if chave in CHAVES_HISTORICO:
+        novo = db().execute('INSERT INTO alteracoes (quando,login,chave,antes,depois,resumo,desfaz) VALUES (?,?,?,?,?,?,?)',
+                            (agora(), g.usuario['login'], chave, antes, valor, resumir(chave, antes, valor), desfaz)).lastrowid
+        podar_historico()
     db().commit()
-    if not chave.endswith('backup.v1'):
-        registrar('alterou configuração', chave)
+    return novo or 0
+
+# ---------------------------------------------------------------- histórico de alterações
+#
+# Cada mudança numa configuração da equipe (regras da GTIR, Regional_TAB, recorte da rede, modelos, logotipo)
+# fica guardada com o valor de antes e o de depois, quem fez e quando. O administrador vê a lista em
+# Equipe → Alterações e pode desfazer uma delas: a configuração volta a como estava antes, e o próprio
+# "desfazer" entra no histórico (então dá para desfazer o desfazer). As cópias de "Desfazer" do navegador
+# (chaves *.backup.v1) não entram.
+
+CHAVES_HISTORICO = {
+    'cnesGestor.regras.v1': 'Regras da GTIR', 'cnesGestor.regional.v1': 'Regional_TAB',
+    'cnesGestor.rede.v1': 'Recorte da rede', 'cnesGestor.modelos.v1': 'Modelos de relatório',
+    'cnesGestor.logo.v1': 'Logotipo',
+}
+HISTORICO_DIAS, HISTORICO_MAX = 180, 400
+NOME_TIPO = {'vinculo': 'vínculo', 'cbo': 'CBO', 'equipe': 'tipo de equipe'}
+CATEGORIAS = {
+    'MEDICO': 'Médico', 'ENFERMEIRO': 'Enfermeiro', 'TEC_AUX_ENFERMAGEM': 'Técnico/auxiliar de enfermagem',
+    'DENTISTA': 'Cirurgião-dentista', 'AUX_TEC_SB': 'Auxiliar/técnico de saúde bucal', 'ACS': 'Agente comunitário de saúde',
+    'PSICOLOGO': 'Psicólogo', 'ASSISTENTE_SOCIAL': 'Assistente social', 'FISIOTERAPEUTA': 'Fisioterapeuta',
+    'NUTRICIONISTA': 'Nutricionista', 'FARMACEUTICO': 'Farmacêutico', 'FONOAUDIOLOGO': 'Fonoaudiólogo',
+    'TERAPEUTA_OCUPACIONAL': 'Terapeuta ocupacional', 'EDUCADOR_FISICO': 'Profissional de educação física', 'OUTRO': 'Outros',
+}
+
+
+def _json(v: str | None):
+    try:
+        return json.loads(v) if v else None
+    except ValueError:
+        return None
+
+
+def _juntar(itens: list[str], maximo: int = 4) -> str:
+    if len(itens) <= maximo:
+        return '; '.join(itens)
+    return '; '.join(itens[:maximo]) + f'; e mais {len(itens) - maximo}'
+
+
+def resumir(chave: str, antes: str | None, depois: str | None) -> str:
+    """Uma frase sobre o que mudou, para a lista do histórico (o detalhe completo fica nos valores guardados)."""
+    try:
+        return _resumir(chave, antes, depois) or 'Alterou'
+    except Exception:  # noqa: BLE001 - um valor fora do esperado não pode impedir de salvar
+        return 'Alterou'
+
+
+def _resumir(chave: str, antes: str | None, depois: str | None) -> str:
+    if chave == 'cnesGestor.logo.v1':
+        return 'Incluiu o logotipo' if not antes else 'Tirou o logotipo' if not depois else 'Trocou o logotipo'
+    a, d = _json(antes), _json(depois)
+    if depois is None:
+        return 'Voltou ao padrão (apagou a configuração da equipe)'
+    if chave == 'cnesGestor.regras.v1':
+        def mapa(x):
+            return {(r.get('tipo'), r.get('codigo')): r for r in ((x or {}).get('regras') or []) if isinstance(r, dict)}
+        ma, md = mapa(a), mapa(d)
+        val = lambda r: CATEGORIAS.get(r.get('valor'), r.get('valor')) if r.get('tipo') == 'cbo' else r.get('valor')
+        nome = lambda k: f"{NOME_TIPO.get(k[0], k[0])} {k[1]}"
+        itens = [f'nova regra {nome(k)} → {val(md[k])}' for k in md if k not in ma]
+        itens += [f'{nome(k)}: {val(ma[k])} → {val(md[k])}' for k in md if k in ma and val(ma[k]) != val(md[k])]
+        itens += [f'{nome(k)}: justificativa' for k in md if k in ma and val(ma[k]) == val(md[k]) and ma[k].get('nota') != md[k].get('nota')]
+        itens += [f'removeu a regra {nome(k)} ({val(ma[k])})' for k in ma if k not in md]
+        return _juntar(itens)
+    if chave == 'cnesGestor.regional.v1':
+        def mapa(x):
+            return {str(u.get('cnes')): u for u in ((x or {}).get('lista') or []) if isinstance(u, dict)}
+        ma, md = mapa(a), mapa(d)
+        if not ma:
+            return f'Primeira Regional_TAB da equipe ({len(md)} unidades)'
+        itens = [f"incluiu {u.get('sigla') or u.get('unidade') or c} ({c})" for c, u in md.items() if c not in ma]
+        for c, u in md.items():
+            v = ma.get(c)
+            if v is None:
+                continue
+            mud = [f"{campo} {v.get(campo) or '—'} → {u.get(campo) or '—'}" for campo in ('regional', 'sigla', 'tipo', 'unidade')
+                   if (v.get(campo) or '') != (u.get(campo) or '')]
+            if mud:
+                itens.append(f"{u.get('sigla') or c}: {', '.join(mud)}")
+        itens += [f"tirou {u.get('sigla') or c} ({c})" for c, u in ma.items() if c not in md]
+        return _juntar(itens, 3)
+    if chave == 'cnesGestor.rede.v1':
+        ra, rd = (a or {}).get('rede') or {}, (d or {}).get('rede') or {}
+        rot = {'municipio': 'município', 'natureza': 'natureza', 'gestao': 'gestão', 'exigeAtendeSus': 'atende SUS'}
+        sn = lambda v: 'sim' if v is True else 'não' if v is False else (v or '—')
+        if not ra:
+            return 'Definiu o recorte: ' + ', '.join(f'{rot[k]} {sn(rd.get(k))}' for k in rot)
+        return _juntar([f'{rot[k]} {sn(ra.get(k))} → {sn(rd.get(k))}' for k in rot if ra.get(k) != rd.get(k)])
+    if chave == 'cnesGestor.modelos.v1':
+        na = [m.get('nome') for m in (a or []) if isinstance(m, dict)]
+        nd = [m.get('nome') for m in (d or []) if isinstance(m, dict)]
+        itens = [f'novo modelo “{n}”' for n in nd if n not in na] + [f'apagou o modelo “{n}”' for n in na if n not in nd]
+        return _juntar(itens) or 'alterou um modelo'
+    return ''
+
+
+def podar_historico() -> None:
+    limite = (datetime.now(timezone.utc) - timedelta(days=HISTORICO_DIAS)).isoformat()
+    db().execute('DELETE FROM alteracoes WHERE quando < ? OR id <= (SELECT MAX(id) FROM alteracoes) - ?', (limite, HISTORICO_MAX))
+
+
+@app.get('/api/alteracoes')
+@exige_admin
+def ver_alteracoes():
+    rs = db().execute('SELECT id,quando,login,chave,resumo,desfaz,(depois IS NULL) apagou FROM alteracoes ORDER BY id DESC LIMIT ?',
+                      (HISTORICO_MAX,)).fetchall()
+    # a alteração mais recente de cada configuração é a que está valendo agora
+    atuais = {r['chave']: r['id'] for r in db().execute('SELECT chave, MAX(id) id FROM alteracoes GROUP BY chave')}
+    return jsonify(dias=HISTORICO_DIAS, alteracoes=[
+        {'id': r['id'], 'quando': r['quando'], 'login': r['login'], 'chave': r['chave'], 'oque': CHAVES_HISTORICO.get(r['chave'], r['chave']),
+         'resumo': r['resumo'], 'desfaz': r['desfaz'],
+         'depois': db().execute('SELECT COUNT(*) FROM alteracoes WHERE chave=? AND id>?', (r['chave'], r['id'])).fetchone()[0],
+         'atual': atuais.get(r['chave']) == r['id']} for r in rs])
+
+
+@app.post('/api/alteracoes/<int:id_>/desfazer')
+@exige_admin
+def desfazer_alteracao(id_: int):
+    """Volta a configuração para como estava antes desta alteração (o que veio depois dela também sai)."""
+    r = db().execute('SELECT * FROM alteracoes WHERE id=?', (id_,)).fetchone()
+    if not r:
+        return jsonify(erro='Essa alteração não está mais no histórico.'), 404
+    novo = salvar_config(r['chave'], r['antes'], desfaz=id_)
+    if novo is None:
+        return jsonify(erro='A configuração já está como antes dessa alteração.'), 400
+    registrar('desfez alteração', f"{CHAVES_HISTORICO.get(r['chave'], r['chave'])} de {r['quando'][:16]}")
     return jsonify(ok=True)
+
+# ---------------------------------------------------------------- renovação do site (PythonAnywhere gratuito)
+#
+# No plano gratuito o site para se ninguém clicar em "Run until 1 month from today" na aba Web.
+# A data certa vem da API do PythonAnywhere (campo "expiry" do web app), quando há um token de API na conta:
+# o PythonAnywhere põe o token na variável API_TOKEN do próprio site. Sem token, vale a data que o
+# administrador informou ("Renovei hoje") mais um mês.
+
+AVISAR_RENOVACAO_DIAS = 7
+_expiracao_cache: dict = {}
+
+
+def usuario_pa() -> str:
+    import getpass
+    return os.environ.get('PYTHONANYWHERE_USERNAME') or getpass.getuser()
+
+
+def dominio_pa() -> str:
+    if os.environ.get('CNES_DOMINIO'):
+        return os.environ['CNES_DOMINIO']
+    host = request.host.split(':')[0].lower()
+    return host if host.endswith('.pythonanywhere.com') else f'{usuario_pa().lower()}.pythonanywhere.com'
+
+
+def site_pa() -> str:
+    return os.environ.get('PYTHONANYWHERE_SITE') or 'www.' + os.environ.get('PYTHONANYWHERE_DOMAIN', 'pythonanywhere.com')
+
+
+def expiracao_pela_api() -> tuple[str | None, str]:
+    """(data de expiração AAAA-MM-DD, situação). Guarda a resposta por 1 hora para não gastar o limite da API."""
+    token = os.environ.get('API_TOKEN')
+    if not token:
+        return None, 'sem token'
+    if _expiracao_cache.get('ate', 0) > time.time():
+        return _expiracao_cache['data'], _expiracao_cache['situacao']
+    from urllib.request import Request, urlopen
+    url = f'https://{site_pa()}/api/v0/user/{usuario_pa()}/webapps/{dominio_pa()}/'
+    try:
+        with urlopen(Request(url, headers={'Authorization': f'Token {token}'}), timeout=6) as r:
+            exp = str(json.loads(r.read().decode()).get('expiry') or '')[:10]
+        data, situacao = (exp, 'ok') if re.fullmatch(r'\d{4}-\d{2}-\d{2}', exp) else (None, 'sem data na resposta')
+    except Exception as e:  # noqa: BLE001 - sem a API, vale a data informada
+        data, situacao = None, f'falhou ({type(e).__name__})'
+    _expiracao_cache.update(data=data, situacao=situacao, ate=time.time() + (3600 if data else 600))
+    return data, situacao
+
+
+def mais_um_mes(d: datetime) -> datetime:
+    ano, mes = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+    for dia in range(d.day, 27, -1):  # 31 de janeiro vira 28 (ou 29) de fevereiro
+        try:
+            return d.replace(year=ano, month=mes, day=dia)
+        except ValueError:
+            continue
+    return d.replace(year=ano, month=mes, day=min(d.day, 28))
+
+
+def situacao_renovacao() -> dict:
+    hoje = hoje_local().date()
+    r = db().execute("SELECT * FROM ajustes WHERE chave='renovado_em'").fetchone()
+    informada = r and r['valor']
+    exp_api, sit_api = expiracao_pela_api()
+    if exp_api:
+        expira, fonte = exp_api, 'pythonanywhere'
+    elif informada:
+        expira, fonte = mais_um_mes(datetime.strptime(informada, '%Y-%m-%d')).strftime('%Y-%m-%d'), 'informada'
+    else:
+        expira, fonte = None, None
+    dias = (datetime.strptime(expira, '%Y-%m-%d').date() - hoje).days if expira else None
+    return {'expira': expira, 'dias': dias, 'fonte': fonte, 'api': sit_api, 'renovadoEm': informada,
+            'renovadoPor': r and r['por'], 'avisarDias': AVISAR_RENOVACAO_DIAS,
+            'painel': f'https://{site_pa()}/user/{usuario_pa()}/webapps/'}
+
+
+def guardar_renovacao(data: str, por: str | None) -> None:
+    with closing(sqlite3.connect(BANCO)) as c, c:
+        c.execute('INSERT OR REPLACE INTO ajustes VALUES (?,?,?,?)', ('renovado_em', data, agora(), por))
+    _expiracao_cache.clear()  # a próxima consulta pergunta de novo à API
+
+
+@app.get('/api/renovacao')
+@exige_admin
+def ver_renovacao():
+    return jsonify(situacao_renovacao())
+
+
+@app.post('/api/renovacao')
+@exige_admin
+def renovei():
+    d = request.get_json(silent=True) or {}
+    data = str(d.get('data') or hoje_local().strftime('%Y-%m-%d'))
+    try:
+        dia = datetime.strptime(data, '%Y-%m-%d').date()
+    except ValueError:
+        return jsonify(erro='Data inválida.'), 400
+    if not timedelta(0) <= hoje_local().date() - dia <= timedelta(days=40):
+        return jsonify(erro='Informe uma data dos últimos 40 dias (não pode ser no futuro).'), 400
+    guardar_renovacao(data, g.usuario['login'])
+    registrar('renovou o site', data)
+    return jsonify(situacao_renovacao())
 
 # ---------------------------------------------------------------- extratos
 
@@ -697,7 +943,7 @@ def excluir_todos():
 # (e todas as das últimas 48 horas).
 
 FUSO = timezone(timedelta(hours=-3))  # horário de Brasília (sem horário de verão desde 2019)
-RE_COPIA = re.compile(r'^copia-(\d{4}-\d{2}-\d{2})(?:-(\d{4}))?\.sqlite3\.gz$')
+RE_COPIA = re.compile(r'^copia-(\d{4}-\d{2}-\d{2})(?:-(\d{4}(?:\d{2})?))?\.sqlite3\.gz$')
 GUARDA_DIAS, GUARDA_SEMANAS, GUARDA_MESES = 7, 4, 6
 _copia_verificada = ''
 
@@ -713,7 +959,8 @@ def lista_copias() -> list[tuple[str, datetime]]:
         for f in COPIAS.iterdir():
             m = RE_COPIA.match(f.name)
             if m:
-                saida.append((f.name, datetime.strptime(m[1] + (m[2] or '0000'), '%Y-%m-%d%H%M')))
+                hora = (m[2] or '0000').ljust(6, '0')
+                saida.append((f.name, datetime.strptime(m[1] + hora, '%Y-%m-%d%H%M%S')))
     return sorted(saida, key=lambda x: x[1], reverse=True)
 
 
@@ -736,6 +983,10 @@ def fazer_copia(com_hora: bool = False) -> str:
     COPIAS.mkdir(exist_ok=True)
     agora_ = hoje_local()
     nome = f"copia-{agora_:%Y-%m-%d}{agora_.strftime('-%H%M') if com_hora else ''}.sqlite3.gz"
+    if com_hora and (COPIAS / nome).exists():
+        # duas cópias no mesmo minuto (por exemplo, uma feita à mão e logo depois a de antes de restaurar):
+        # a segunda leva os segundos no nome, para não apagar a primeira
+        nome = f"copia-{agora_:%Y-%m-%d-%H%M%S}.sqlite3.gz"
     tmp = COPIAS / f'.{nome}.{secrets.token_hex(4)}.tmp'
     try:
         with closing(sqlite3.connect(BANCO, timeout=20)) as origem, closing(sqlite3.connect(str(tmp) + '.db')) as copia:
@@ -808,7 +1059,8 @@ def baixar_copia(nome: str):
 
 def restaurar(arquivo: str) -> None:
     """Volta o banco para uma cópia. Antes, guarda uma cópia do estado atual. A lista de extratos fica a de hoje,
-    porque os arquivos dos extratos em dados/ são os de hoje. Todos precisam entrar de novo depois."""
+    porque os arquivos dos extratos em dados/ são os de hoje (o mesmo vale para a data da renovação do site).
+    Todos precisam entrar de novo depois."""
     origem = Path(arquivo)
     if not origem.is_file():
         origem = COPIAS / arquivo
@@ -836,6 +1088,9 @@ def restaurar(arquivo: str) -> None:
             c.execute('ATTACH DATABASE ? AS atual', (str(BANCO),))
             c.execute('DELETE FROM extratos')
             c.execute('INSERT INTO extratos SELECT * FROM atual.extratos')
+            # a data da última renovação do site é a de hoje, não a da cópia
+            c.execute('DELETE FROM ajustes')
+            c.execute('INSERT INTO ajustes SELECT * FROM atual.ajustes')
             c.execute('DELETE FROM sessoes')
             c.execute('DELETE FROM tentativas')
             c.commit()
@@ -879,6 +1134,9 @@ if __name__ == '__main__':
         print(f'Cópia feita: {COPIAS / fazer_copia(com_hora=True)}')
     elif len(sys.argv) == 3 and sys.argv[1] == 'restaurar':
         restaurar(sys.argv[2])
+    elif len(sys.argv) == 2 and sys.argv[1] == 'renovei':
+        guardar_renovacao(hoje_local().strftime('%Y-%m-%d'), None)
+        print('Anotado: o site foi renovado hoje. O aviso volta perto do fim do mês que vem.')
     elif len(sys.argv) >= 2 and sys.argv[1] == 'rodar':  # só para testar no próprio computador
         app.run(port=5000)
     else:
