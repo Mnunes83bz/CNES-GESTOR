@@ -3,7 +3,7 @@
 import Papa from 'papaparse';
 import { CONFIG_PADRAO, type Config } from '../config/padrao';
 import { importarRegional } from '../core/regional';
-import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ROTULO_CAMPO, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
+import { aquecer, CAMPOS, combinar, cruzar, listaNominal, medidasDe, detalhar, filtrar, MEDIDAS, ordemValor, ROTULO_CAMPO, usaPessoais, valorCampo, type CampoId, type Definicao } from '../core/relatorio';
 import { filtrarEquipes, filtrarProfissionais, filtrarUnidades, LIMITE_APS, listaUnidades, type FiltroUnidades, LIMITE_TOTAL, linhasDoEscopo as linhasDoEscopoBase, listaEquipes, listaProfissionais, ORDEM_CATEGORIAS, painel, type Escopo, type FiltroEquipes, type FiltroProfissionais } from '../core/agregar';
 import { codigoInicial, competencia, competenciaDoNome, competenciaExibicao, norm } from '../core/normalizar';
 import { definirLogo, gerarXlsx } from '../exportar/xlsx';
@@ -370,8 +370,11 @@ const usaTodasComps = (p: PedidoRel) => p.todas || p.def.linhas.includes('comp')
 const baseRel = (p: PedidoRel) => linhasDoEscopo(linhas, p.escopo, usaTodasComps(p) ? '' : p.comp, cfg);
 const redeDe = (l: Linha) => naRede(l, cfg);
 
+/** Filtro por nome pode ter milhares de valores (e uma célula do Excel aceita até 32.767 caracteres). */
+const MAX_VALORES_DESCRITOS = 50;
+const descreverValores = (v: string[]) => (v.length > MAX_VALORES_DESCRITOS ? `${v.slice(0, MAX_VALORES_DESCRITOS).join(', ')} e mais ${v.length - MAX_VALORES_DESCRITOS}` : v.join(', '));
 function descreverFiltros(def: Definicao) {
-  return Object.entries(def.filtros).filter(([, v]) => v?.length).map(([c, v]) => `${ROTULO_CAMPO[c as CampoId]}: ${(v as string[]).join(', ')}`).join(' · ');
+  return Object.entries(def.filtros).filter(([, v]) => v?.length).map(([c, v]) => `${ROTULO_CAMPO[c as CampoId]}: ${descreverValores(v as string[])}`).join(' · ');
 }
 function contexto(p: PedidoRel) {
   const comps = usaTodasComps(p) ? 'todas as competências importadas' : `competência ${competenciaExibicao(p.comp)}`;
@@ -428,7 +431,7 @@ function exportarRelatorio(p: PedidoRel & { titulo: string; percentual: string; 
     ['Arquivos de origem', nomesArquivos.join(', ')], ...Object.entries(p.carimbo),
   ];
   const bytes = gerarXlsx([
-    { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
+    { nome: 'Relatório', titulo: p.titulo, contexto: `${med.rotulo}${unidade} · ${contexto(p)}${semTotLinha || semTotCol ? ' · sem total entre competências' : ''}${usaPessoais(p.def) ? ' · contém dados pessoais (nome ou CNS)' : ''}`, cabecalho: cab, linhas: semTotCol ? corpo : [...corpo, totais] },
     ...(p.comNomes ? [(() => {
       // No XLSX a lista fica plana (os campos do grupo viram colunas), para filtrar e ordenar no Excel.
       const ln = listaNominal(baseRel(p), p.def, redeDe);
@@ -593,13 +596,13 @@ self.onmessage = async (e: MessageEvent) => {
       const semEste = { ...m.def, filtros: { ...m.def.filtros, [m.campo]: [] } };
       const cont = new Map<string, number>();
       for (const l of filtrar(baseRel({ ...m, def: semEste }), semEste, redeDe)) { const v = valorCampo(l, m.campo, redeDe(l)); cont.set(v, (cont.get(v) ?? 0) + 1); }
-      post({ tipo: 'valoresCampo', campo: m.campo, valores: [...cont.entries()] });
+      post({ tipo: 'valoresCampo', campo: m.campo, valores: [...cont.entries()].sort((a, b) => ordemValor(m.campo)(a[0], b[0])) });
     } else if (m.tipo === 'detalhe') {
       const d = detalhar(baseRel(m), m.def, redeDe, m.linha, m.coluna);
       post({ tipo: 'detalhe', detalhe: { ...d, linhas: d.linhas.slice(0, 500), totalLinhas: d.linhas.length } });
     } else if (m.tipo === 'exportarDetalhe') {
       const d = detalhar(baseRel(m), m.def, redeDe, m.linha, m.coluna);
-      const tira = !m.comNomes && d.temNomes ? new Set([d.colunas.indexOf('Profissional'), d.colunas.indexOf('CNS')]) : new Set<number>();
+      const tira = !m.comNomes && !usaPessoais(m.def) && d.temNomes ? new Set([d.colunas.indexOf('Profissional'), d.colunas.indexOf('CNS')]) : new Set<number>();
       const bytes = gerarXlsx([{ nome: 'Detalhe', titulo: m.titulo, contexto: `${d.explicacao} ${contexto(m)}${tira.size ? ' · sem nomes e CNS' : ''}`, cabecalho: d.colunas.filter((_, i) => !tira.has(i)), linhas: d.linhas.map((r) => r.filter((_, i) => !tira.has(i))) }]);
       (self as unknown as Worker).postMessage({ tipo: 'arquivo', nome: `detalhe_${new Date().toISOString().slice(0, 10)}.xlsx`, bytes }, [bytes.buffer]);
     } else if (m.tipo === 'listaNominal') {

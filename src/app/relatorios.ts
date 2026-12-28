@@ -1,6 +1,7 @@
 // Tela Relatórios: montagem por clique ou arraste, filtros por valor, detalhe de cada número,
 // modelos prontos e salvos, exportação XLSX e PDF.
-import { CAMPOS, logoValido, MEDIDAS, medidasDe, modeloValido, MODELOS_PRONTOS, ROTULO_CAMPO, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
+import { CAMPOS, logoValido, MEDIDAS, medidasDe, modeloValido, MODELOS_PRONTOS, ROTULO_CAMPO, semValoresPessoais, usaPessoais, type CampoId, type Definicao, type MedidaId, type Modelo, type Resultado } from '../core/relatorio';
+import { norm } from '../core/normalizar';
 import { SETOR } from '../exportar/xlsx';
 import { logoParaXlsx } from './logoXlsx';
 import { noVisualizador, salvarArquivo } from './salvar';
@@ -24,6 +25,8 @@ interface ModeloSalvo extends Definicao { id: string; nome: string; escopo?: str
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CHAVE_MODELOS = 'cnesGestor.modelos.v1', CHAVE_LOGO = 'cnesGestor.logo.v1';
 const POR_PAGINA = 200;
+/** Valores desenhados de uma vez na janela do filtro: por nome são dezenas de milhares e travariam a tela. */
+const MAX_VALORES_FILTRO = 500;
 const rotMed = (m: MedidaId) => MEDIDAS.find((x) => x.id === m)!.rotulo;
 
 export function iniciarRelatorios(ctx: Contexto) {
@@ -53,7 +56,7 @@ export function iniciarRelatorios(ctx: Contexto) {
       return (Array.isArray(j) ? j : []).filter(modeloValido).map((m: ModeloSalvo) => ({ ...m, id: String(m.id ?? ''), filtros: m.filtros ?? {} }));
     } catch { return []; }
   };
-  const gravarSalvos = (ms: ModeloSalvo[]) => { try { localStorage.setItem(CHAVE_MODELOS, JSON.stringify(ms)); return true; } catch { return false; } };
+  const gravarSalvos = (ms: ModeloSalvo[]) => { try { localStorage.setItem(CHAVE_MODELOS, JSON.stringify(ms.map(semValoresPessoais))); return true; } catch { return false; } };
   const todosModelos = (): (Modelo | ModeloSalvo)[] => [...MODELOS_PRONTOS, ...lerSalvos()];
 
   function popularModelos() {
@@ -86,6 +89,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     const salvos = lerSalvos().filter((m) => m.nome !== nome);
     const novo: ModeloSalvo = { id: 'm' + Date.now(), nome, ...JSON.parse(JSON.stringify(st.def)), escopo: ctx.escopo(), opcoes: { ...st.op } };
     gravarSalvos([...salvos, novo]); st.modelo = novo.id; popularModelos();
+    if ((['profNome', 'profCns'] as CampoId[]).some((c) => st.def.filtros[c]?.length)) aviso('O modelo foi salvo sem os nomes e CNS escolhidos no filtro, porque os modelos são compartilhados. Ao abrir o modelo, escolha as pessoas de novo.');
   });
   $('relExcluirModelo').addEventListener('click', () => {
     gravarSalvos(lerSalvos().filter((m) => m.id !== st.modelo)); st.modelo = ''; popularModelos();
@@ -119,7 +123,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     const chip = (c: CampoId, z: Zona, k: number, n: number) => {
       const vals = z === 'filtros' ? st.def.filtros[c] ?? [] : [];
       return `<span class="chip-campo ${z === 'filtros' ? 'filtro' : ''}" draggable="true" data-campo="${esc(c)}" data-de="${z}" ${z === 'filtros' ? `data-abrir="${esc(c)}" role="button" tabindex="0" title="Escolher valores"` : ''}>${esc(ROTULO_CAMPO[c])}${z === 'filtros' ? `: <span class="valores">${vals.length ? esc(vals.length > 3 ? `${vals.length} valores (${vals.slice(0, 2).join(', ')}…)` : vals.join(', ')) : 'escolher valores'}</span>` : ''}`
-        + (z !== 'filtros' ? `<button type="button" data-filtrar="${esc(c)}" class="${st.def.filtros[c]?.length ? 'filtrado' : ''}" aria-label="Filtrar valores de ${esc(ROTULO_CAMPO[c])}" title="${st.def.filtros[c]?.length ? `Filtrado: ${esc(st.def.filtros[c]!.join(', '))}` : 'Filtrar valores'}">⛉${st.def.filtros[c]?.length ? `<small>${st.def.filtros[c]!.length}</small>` : ''}</button>` : '')
+        + (z !== 'filtros' ? `<button type="button" data-filtrar="${esc(c)}" class="${st.def.filtros[c]?.length ? 'filtrado' : ''}" aria-label="Filtrar valores de ${esc(ROTULO_CAMPO[c])}" title="${st.def.filtros[c]?.length ? `Filtrado: ${esc(st.def.filtros[c]!.slice(0, 50).join(', '))}${st.def.filtros[c]!.length > 50 ? '…' : ''}` : 'Filtrar valores'}">⛉${st.def.filtros[c]?.length ? `<small>${st.def.filtros[c]!.length}</small>` : ''}</button>` : '')
         + (z !== 'filtros' && k > 0 ? `<button type="button" data-mover="${esc(c)}" data-zona="${z}" data-dir="-1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para antes">◀</button>` : '')
         + (z !== 'filtros' && k < n - 1 ? `<button type="button" data-mover="${esc(c)}" data-zona="${z}" data-dir="1" aria-label="Mover ${esc(ROTULO_CAMPO[c])} para depois">▶</button>` : '')
         + `<button type="button" data-tirar="${esc(c)}" data-zona="${z}" aria-label="Tirar ${esc(ROTULO_CAMPO[c])}">✕</button></span>`;
@@ -232,14 +236,19 @@ export function iniciarRelatorios(ctx: Contexto) {
     if (!dlgF.open) dlgF.showModal();
     worker.postMessage({ tipo: 'valoresCampo', campo: c, ...pedidoBase() });
   }
+  /** Valores que casam com a busca, sem diferenciar acento nem maiúscula. */
+  function valoresBuscados() {
+    const q = norm($<HTMLInputElement>('dlgFiltroBusca').value);
+    return q ? st.valores.filter(([v]) => norm(v).includes(q)) : st.valores;
+  }
   function desenharValores() {
-    const q = $<HTMLInputElement>('dlgFiltroBusca').value.trim().toLowerCase();
-    const vs = st.valores.filter(([v]) => !q || v.toLowerCase().includes(q));
-    $('dlgFiltroLista').innerHTML = vs.map(([v, n]) => `<label><input type="checkbox" value="${esc(v)}" ${st.marcados.has(v) ? 'checked' : ''}> <span>${esc(v)}</span><small>${fmt(n)}</small></label>`).join('') || '<p class="sub">Nenhum valor.</p>';
+    const vs = valoresBuscados();
+    $('dlgFiltroLista').innerHTML = vs.slice(0, MAX_VALORES_FILTRO).map(([v, n]) => `<label><input type="checkbox" value="${esc(v)}" ${st.marcados.has(v) ? 'checked' : ''}> <span>${esc(v)}</span><small>${fmt(n)}</small></label>`).join('') || '<p class="sub">Nenhum valor.</p>';
+    if (vs.length > MAX_VALORES_FILTRO) $('dlgFiltroLista').insertAdjacentHTML('beforeend', `<p class="sub">Mostrando ${fmt(MAX_VALORES_FILTRO)} de ${fmt(vs.length)}. Use a busca para achar os outros.</p>`);
   }
   $('dlgFiltroBusca').addEventListener('input', desenharValores);
   $('dlgFiltroLista').addEventListener('change', (e) => { const i = e.target as HTMLInputElement; if (i.checked) st.marcados.add(i.value); else st.marcados.delete(i.value); });
-  $('dlgFiltroTodos').addEventListener('click', () => { const q = $<HTMLInputElement>('dlgFiltroBusca').value.trim().toLowerCase(); st.valores.forEach(([v]) => { if (!q || v.toLowerCase().includes(q)) st.marcados.add(v); }); desenharValores(); });
+  $('dlgFiltroTodos').addEventListener('click', () => { valoresBuscados().forEach(([v]) => st.marcados.add(v)); desenharValores(); });
   $('dlgFiltroNenhum').addEventListener('click', () => { st.marcados.clear(); desenharValores(); });
   $('dlgFiltroFechar').addEventListener('click', () => dlgF.close());
   $('dlgFiltroAplicar').addEventListener('click', () => {
@@ -299,6 +308,7 @@ export function iniciarRelatorios(ctx: Contexto) {
     if (r.competencias.length > 1 && !st.def.linhas.includes('comp') && !st.def.colunas.includes('comp')) avisos.push(`<b>Atenção:</b> este resultado junta ${r.competencias.length} competências. Um profissional presente nas duas conta duas vezes. Para comparar, coloque Competência nas colunas.`);
     if ((st.def.colunas.includes('comp') || st.def.linhas.includes('comp')) && !aditiva) avisos.push('Sem total entre competências: somar meses contaria a mesma pessoa, equipe ou unidade mais de uma vez.');
     if (st.def.colunas.includes('comp') && r.colunas.length < 2) avisos.push('Para comparar competências, importe duas ou mais bases (uma por competência) na tela Importar.');
+    if (usaPessoais(st.def)) avisos.push('<b>Esta tabela mostra dados pessoais (nome ou CNS).</b> Eles saem no PDF e no XLSX mesmo com a caixa “Incluir a lista de profissionais” desmarcada.');
     if (r.cortado) avisos.push(`Resultado muito grande (${fmt(r.cortado.linhas)} linhas × ${fmt(r.cortado.colunas)} colunas). Foram mostradas as primeiras; use filtros.`);
     $('relAvisos').innerHTML = avisos.map((a) => `<div class="alerta">${a}</div>`).join('');
 
@@ -452,6 +462,7 @@ export function iniciarRelatorios(ctx: Contexto) {
       ${tabela.outerHTML}
       <p class="nota"><b>Como é contado:</b> ${esc(med.regra)} ${r.sobreposicaoLinhas || r.sobreposicaoColunas ? 'Os totais são recontados; a soma das células pode ser maior que o total.' : ''}</p>
       <p class="nota">${esc($('relQualidade').textContent)}</p>
+      ${usaPessoais(st.def) && !lista ? '<p class="nota">Contém nome ou CNS de profissionais: documento de uso restrito.</p>' : ''}
       ${anexo}
       <footer>Fonte: CNES (Elasticnes) · ${esc(SETOR)} · ${Object.entries(car).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(' · ')}</footer>
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}<\/script></body></html>`;
