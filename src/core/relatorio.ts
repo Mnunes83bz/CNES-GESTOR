@@ -12,7 +12,7 @@ import type { Linha } from './processar';
 
 export type CampoId =
   | 'comp' | 'municipio' | 'regional' | 'rede' | 'unidade' | 'cnes' | 'tipoUnidade' | 'natureza'
-  | 'tipoEquipe' | 'situacao' | 'equipe' | 'categoria' | 'cbo' | 'cboCodigo' | 'cboDescricao' | 'cboFamilia' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
+  | 'tipoEquipe' | 'situacao' | 'equipe' | 'profNome' | 'profCns' | 'categoria' | 'cbo' | 'cboCodigo' | 'cboDescricao' | 'cboFamilia' | 'vinculo' | 'vinculoCnes' | 'faixaCh';
 
 export interface Campo { id: CampoId; rotulo: string; grupo: string }
 
@@ -28,6 +28,8 @@ export const CAMPOS: Campo[] = [
   { id: 'tipoEquipe', rotulo: 'Tipo de equipe', grupo: 'Equipe' },
   { id: 'situacao', rotulo: 'Situação da equipe', grupo: 'Equipe' },
   { id: 'equipe', rotulo: 'Equipe', grupo: 'Equipe' },
+  { id: 'profNome', rotulo: 'Nome do profissional', grupo: 'Profissional' },
+  { id: 'profCns', rotulo: 'CNS do profissional', grupo: 'Profissional' },
   { id: 'categoria', rotulo: 'Categoria', grupo: 'Profissional' },
   { id: 'cbo', rotulo: 'CBO (código e descrição)', grupo: 'Profissional' },
   { id: 'cboCodigo', rotulo: 'Código CBO', grupo: 'Profissional' },
@@ -38,6 +40,15 @@ export const CAMPOS: Campo[] = [
   { id: 'faixaCh', rotulo: 'Faixa de carga horária', grupo: 'Profissional' },
 ];
 export const ROTULO_CAMPO = Object.fromEntries(CAMPOS.map((c) => [c.id, c.rotulo])) as Record<CampoId, string>;
+
+/** Campos que identificam uma pessoa (LGPD): a tabela que os usa já sai com dados pessoais. */
+const CAMPOS_PESSOAIS = new Set<CampoId>(['profNome', 'profCns']);
+export const ehPessoal = (c: CampoId) => CAMPOS_PESSOAIS.has(c);
+export const usaPessoais = (def: Definicao) => [...def.linhas, ...def.colunas].some(ehPessoal) || Object.entries(def.filtros).some(([c, v]) => ehPessoal(c as CampoId) && !!v?.length);
+/** Modelos vão para a configuração da equipe e para a cópia de segurança, que não levam nomes nem CNS: o campo fica, os valores saem. */
+export function semValoresPessoais<T extends Pick<Definicao, 'filtros'>>(m: T): T {
+  return { ...m, filtros: Object.fromEntries(Object.entries(m.filtros ?? {}).map(([c, v]) => [c, ehPessoal(c as CampoId) ? [] : v])) };
+}
 
 const ROTULO_CAT = Object.fromEntries(ORDEM_CATEGORIAS) as Record<string, string>;
 export const FAIXAS = ['Até 20h', '21 a 30h', '31 a 39h', '40h ou mais'];
@@ -64,6 +75,8 @@ function calcularValor(l: Linha, c: CampoId): string {
     case 'tipoEquipe': return l.eq === 'SEM EQUIPE' ? 'Sem equipe' : l.eq;
     case 'situacao': return l.chaveEquipe ? l.cheq : 'Sem equipe';
     case 'equipe': return l.chaveEquipe ? `${l.equipe} · INE ${l.ine || '—'}` : 'Sem equipe';
+    case 'profNome': return l.prof || '(sem nome)';
+    case 'profCns': return l.cns || '(sem CNS)';
     case 'categoria': return ROTULO_CAT[l.cat] ?? l.cat;
     case 'cbo': return l.codCbo ? `${l.codCbo} ${l.descCbo}`.trim() : '(sem CBO)';
     case 'cboCodigo': return l.codCbo || '(sem CBO)';
@@ -334,11 +347,12 @@ export interface ListaNominal {
  * Lista nominal de quem forma a tabela, agrupada pelos campos das linhas do relatório.
  * Um vínculo por linha (o mesmo vínculo em duas equipes aparece uma vez), em ordem de nome.
  * Colunas que só repetiriam o título do grupo, ou um campo da tabela, ficam de fora.
+ * Nome e CNS nunca formam grupo (seria um grupo por pessoa): já são colunas da lista.
  */
 export function listaNominal(ls: Linha[], def: Definicao, rede: (l: Linha) => boolean): ListaNominal {
   const sel = filtrar(ls, def, rede);
-  const grupoDims = def.linhas;
-  const colDims = def.colunas.filter((c) => !grupoDims.includes(c));
+  const grupoDims = def.linhas.filter((c) => !ehPessoal(c));
+  const colDims = def.colunas.filter((c) => !grupoDims.includes(c) && !ehPessoal(c));
   const dims = [...grupoDims, ...colDims];
   const variasComps = new Set(sel.map((l) => l.comp)).size > 1;
   const temCbo = dims.some((c) => c === 'cbo' || c === 'cboDescricao');

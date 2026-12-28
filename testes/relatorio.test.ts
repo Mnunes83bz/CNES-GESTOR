@@ -114,3 +114,33 @@ describe('lista nominal', async () => {
     expect(ln.vinculos).toBe(3);
   });
 });
+
+describe('nome e CNS do profissional como campos', async () => {
+  const { listaNominal, semValoresPessoais, usaPessoais } = await import('../src/core/relatorio');
+  // Duas pessoas com o mesmo nome (CNS 20 e 21) e uma sem nome.
+  const x = (cns: string, nome: string) => { const l = L('1', cns, '225142 - MEDICO', 20, '', ''); l[5] = nome; return l; };
+  const h = processar(cab, [x('20', 'ANA'), x('21', 'ANA'), x('22', '')], cfg).linhas;
+  it('uma linha por pessoa, com a carga de cada uma', () => {
+    const t = cruzar(so10, def({ linhas: ['profNome', 'categoria'], medida: 'carga' }), rede);
+    expect(t.linhas).toEqual([['P10', 'Médico'], ['P11', 'Enfermeiro']]);
+    expect(t.totLinha).toEqual([60, 40]); // o vínculo repetido em duas equipes conta uma vez
+  });
+  it('homônimos: o nome sozinho junta, o CNS separa', () => {
+    expect(cruzar(h, def({ linhas: ['profNome'] }), rede)).toMatchObject({ linhas: [['(sem nome)'], ['ANA']], totLinha: [1, 2], total: 3 });
+    expect(cruzar(h, def({ linhas: ['profNome', 'profCns'] }), rede).linhas).toEqual([['(sem nome)', '22'], ['ANA', '20'], ['ANA', '21']]);
+  });
+  it('filtro por nome', () => expect(cruzar(so10, def({ filtros: { profNome: ['P11'] } }), rede).total).toBe(1));
+  it('a lista nominal não vira um grupo por pessoa nem repete o nome', () => {
+    const ln = listaNominal(so10, def({ linhas: ['cnes', 'profNome'], colunas: ['profCns'] }), rede);
+    expect(ln.campos).toEqual(['CNES']);
+    expect(ln.colunas).toEqual(['Profissional', 'CNS', 'CBO', 'Vínculo', 'Equipes', 'Carga (h)']);
+    expect(ln.grupos).toHaveLength(2);
+  });
+  it('modelo salvo não leva nomes nem CNS do filtro', () => {
+    const d = def({ linhas: ['profNome'], filtros: { profNome: ['P10'], profCns: ['10'], categoria: ['Médico'] } });
+    expect(semValoresPessoais(d)).toEqual({ ...d, filtros: { profNome: [], profCns: [], categoria: ['Médico'] } });
+    expect(usaPessoais(d)).toBe(true);
+    expect(usaPessoais(def({ filtros: { profNome: [] } }))).toBe(false);
+    expect(usaPessoais(def({ linhas: ['categoria'] }))).toBe(false);
+  });
+});
